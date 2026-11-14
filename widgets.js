@@ -7,55 +7,77 @@ const wbody = key => document.querySelector(`#w-${key} .wbody`);
 const wsave = (key, value) => { wdata[key] = value; return api('/api/dash', {widgets: {[key]: value}}); };
 const wtools = (key, html) => { document.querySelector(`#w-${key} .tools`).innerHTML = html; };
 
+// 여러 개 넣을 수 있는 위젯: 첫째는 links, 둘째부터 links_ab12cd 처럼 키가 붙고 내용도 따로 저장한다
+const MULTI = {};
+const wtype = key => key.split('_')[0];
+const wdef = key => W[key] || (key.includes('_') && MULTI[wtype(key)] ? (W[key] = MULTI[wtype(key)](key)) : null);
+const wtitle = key => wdata.titles?.[key] || '';
+// 처음부터 있던 카드도 위젯처럼 빼고 넣는다. 채팅 창은 그대로 둔다
+const BUILTIN = {
+  agent: ['비서', '🧸', '테디·레나 켜기와 모델 고르기'], eventCard: ['일정', '📅', '구글 캘린더 일정'], outputCard: ['결과물', '📄', '채팅으로 만든 파일과 카드뉴스'],
+  newsCard: ['주요 뉴스', '📰', '주제별 뉴스와 요약'], marketCard: ['환율·주식', '📈', '시세와 그래프'], memoCard: ['할일·메모', '✅', '할일과 메모를 구분별로'],
+  driveCard: ['드라이브 폴더', '📁', '구글 드라이브 폴더 열기'], mailCard: ['이메일', '✉️', '받은 메일'],
+};
 function makeWidget(id) {
-  const w = W[id.slice(2)];
+  const w = wdef(id.slice(2));
   if (!w) return null;
   const card = document.createElement('section');
   card.className = 'card widget' + (w.slim ? '' : ' grow') + (w.vtitle ? ' vtitle' : '');
   card.id = id;
   card.setAttribute('aria-label', w.name);
-  card.innerHTML = `<div class="head"><h2>${w.name}</h2><div class="tools"></div></div><div class="wbody"></div>`;
+  card.innerHTML = `<div class="head"><h2>${esc(wtitle(id.slice(2))) || w.name}</h2><div class="tools"></div></div><div class="wbody"></div>`;
   addGrip(card);
   return card;
 }
-function drawWidget(id) { if (wDrawn) W[id.slice(2)].draw($(id).querySelector('.wbody')); }
+function drawWidget(id) { if (wDrawn) wdef(id.slice(2)).draw($(id).querySelector('.wbody')); }
 function addWidget(key) {
-  const id = 'w-' + key, at = document.querySelector('.card.picked'), card = $(id) || makeWidget(id);  // 다른 탭에 있으면 이 탭으로 데려온다
+  if (MULTI[key] && $('w-' + key)) key = key + '_' + wid();  // 여러 개 위젯은 누를 때마다 새로 하나
+  const id = BUILTIN[key] ? key : 'w-' + key, at = document.querySelector('.card.picked'), card = $(id) || makeWidget(id);  // 다른 탭에 있으면 이 탭으로 데려온다
   forgetCard(id);
   const col = at?.parentElement || [...cols.children].sort((a, b) => a.children.length - b.children.length)[0];
   at ? at.after(card) : col.append(card);  // 선택한 카드가 있으면 그 바로 다음, 없으면 카드가 가장 적은 열 끝
   evenCol(col);
   pickCard(card);
-  drawWidget(id);
+  if (!BUILTIN[id]) drawWidget(id);
   saveBoard();
   dispatchEvent(new Event('resize'));
 }
 function removeWidget(id) {
-  const card = $(id), col = card.parentElement;
-  W[id.slice(2)].leave?.();
-  card.remove();
+  const card = $(id), col = card.parentElement, key = id.slice(2);
+  if (BUILTIN[id]) $('stash').append(card);  // 처음부터 있던 카드는 숨겨만 둔다. 내용은 계속 새로 받는다
+  else {
+    W[key].leave?.();
+    card.remove();
+    if (key.includes('_')) { delete W[key]; wsave(key, null).catch(() => {}); }  // 둘째부터는 내용도 함께 지운다
+  }
   evenCol(col);
   saveBoard();
   dispatchEvent(new Event('resize'));
 }
 function drawPick() {
-  $('widgetList').innerHTML = Object.entries(W).map(([key, w]) => {
-    const card = $('w-' + key), on = cols.contains(card);
-    return `<div class="line"><span class="wico">${w.icon}</span><span style="flex:1;min-width:0"><b>${w.name}</b><span class="sub" style="white-space:normal">${w.about}</span></span><button class="pill${on ? ' ghost' : ''}" type="button" data-w="${key}">${on ? '빼기' : card ? '이 탭으로' : '추가'}</button></div>`;
-  }).join('');
+  const used = key => allCards().filter(c => c.id === 'w-' + key || c.id.startsWith('w-' + key + '_')).length + tabs.filter((t, i) => i !== tabNow).flatMap(t => (t.cards || []).flat()).filter(c => c.id === 'w-' + key || c.id.startsWith('w-' + key + '_')).length;
+  const line = (key, icon, name, about) => {
+    const many = !!MULTI[key], id = BUILTIN[key] ? key : 'w-' + key, card = $(id), on = cols.contains(card), n = many ? used(key) : 0;
+    const btn = many ? `<button class="pill" type="button" data-w="${key}">＋ 하나 더</button>`
+      : `<button class="pill${on ? ' ghost' : ''}" type="button" data-w="${key}">${on ? '빼기' : card && !BUILTIN[key] || tabs.some((t, i) => i !== tabNow && (t.cards || []).flat().some(c => c.id === id)) ? '이 탭으로' : '넣기'}</button>`;
+    return `<div class="line"><span class="wico">${icon}</span><span style="flex:1;min-width:0"><b>${name}</b> <span class="wbadge${many ? ' many' : ''}">${many ? '여러 개 가능' : '1개만'}</span>${n ? ` <span class="muted small">${n}개 사용 중</span>` : ''}<span class="sub" style="white-space:normal">${about}</span></span>${btn}</div>`;
+  };
+  $('widgetList').innerHTML = '<div class="small muted wpickHead">기본 카드</div>' + Object.entries(BUILTIN).map(([key, [name, icon, about]]) => line(key, icon, name, about)).join('')
+    + '<div class="small muted wpickHead">위젯</div>' + Object.entries(W).filter(([key]) => !key.includes('_')).map(([key, w]) => line(key, w.icon, w.name, w.about)).join('');
 }
 function initWidgets() {
   $('widgetAdd').onclick = () => { drawPick(); $('widgetPick').showModal(); };
   $('widgetList').onclick = e => {
     const key = e.target.dataset.w;
     if (!key) return;
-    cols.contains($('w-' + key)) ? removeWidget('w-' + key) : addWidget(key);
+    const id = BUILTIN[key] ? key : 'w-' + key;
+    !MULTI[key] && cols.contains($(id)) ? removeWidget(id) : addWidget(key);
     drawPick();
   };
   $('propsDrop').onclick = () => { $('props').hidePopover(); removeWidget(propsCard.id); };
   setInterval(() => {
     wTicks++;
-    Object.entries(W).forEach(([key, w]) => { if (w.tick && $('w-' + key)) w.tick(wTicks); });
+    Object.entries(W).forEach(([key, w]) => { if (w.tick && $('w-' + key)) w.tick(wTicks); });  // 여러 개 위젯도 W 에 하나씩 들어 있다
   }, 1000);
   addEventListener('blur', () => { if (outfitPick && $('w-outfit')) { outfitPick = null; W.outfit.draw(); } });
   initClipCapture();
@@ -288,10 +310,10 @@ function linkUrl(text) {
   } catch { return null; }
 }
 const LINK_COLORS = {빨강: '#ef4444', 주황: '#f97316', 노랑: '#eab308', 초록: '#22c55e', 청록: '#14b8a6', 파랑: '#3b82f6', 남색: '#6366f1', 보라: '#a855f7', 분홍: '#ec4899', 회색: '#64748b'};
-W.links = {
+const linksWidget = K => ({
   name: '즐겨찾기', icon: '⭐', vtitle: true, about: '자주 가는 사이트를 아이콘으로 모아 둡니다',
-  draw(el = wbody('links')) {
-    const list = wdata.links || [];
+  draw(el = wbody(K)) {
+    const list = wdata[K] || [];
     el.innerHTML = `<div class="wchips">${list.map(l => {
       const url = linkUrl(l.url);
       const color = Object.values(LINK_COLORS).includes(l.color) ? l.color : '';
@@ -302,7 +324,7 @@ W.links = {
     pal.onclick = e => {
       const c = e.target.dataset.c;
       if (c === undefined) return;
-      wsave('links', list.map(l => l.id === picking ? {...l, color: c} : l));
+      wsave(K, list.map(l => l.id === picking ? {...l, color: c} : l));
       pal.hidePopover();
       this.draw(el);
     };
@@ -310,12 +332,12 @@ W.links = {
       e.preventDefault();
       const url = linkUrl(addr.value.trim());
       if (!url) { el.querySelector('.werr').textContent = 'http 또는 https 주소만 넣을 수 있습니다'; return; }
-      wsave('links', [...list, {id: wid(), label: name.value.trim().slice(0, 40) || url.hostname, url: url.href}].slice(0, 100));
+      wsave(K, [...list, {id: wid(), label: name.value.trim().slice(0, 40) || url.hostname, url: url.href}].slice(0, 100));
       this.draw(el);
     };
     el.querySelector('.wchips').onclick = e => {
       const id = e.target.dataset.del;
-      if (id) { wsave('links', list.filter(l => l.id !== id)); this.draw(el); }
+      if (id) { wsave(K, list.filter(l => l.id !== id)); this.draw(el); }
       if (e.target.dataset.color) {
         picking = e.target.dataset.color;
         const box = e.target.getBoundingClientRect();
@@ -325,7 +347,8 @@ W.links = {
       }
     };
   },
-};
+});
+W.links = linksWidget('links');
 
 // ── 단위 변환 ── 기준 단위에 대한 배율
 const UNITS = {
@@ -677,13 +700,13 @@ async function shrinkImage(file) {
     return blob && (r < 1 || blob.size < file.size) ? new File([blob], (file.name || 'image').replace(/\.\w+$/, '') + (png ? '.png' : '.jpg'), {type: blob.type}) : file;
   } catch { return file; }
 }
-W.images = {
+const imagesWidget = (K, S = K.includes('_') ? K.slice(K.indexOf('_')) : '') => ({
   name: '이미지', icon: '🖼️', about: '사진을 슬라이드로 넘겨 봅니다. 파일·붙여넣기·끌어다 놓기·주소로 추가',
   index: 0, spent: 0, restored: false,
-  cfg: () => ({title: '', intervalSec: 5, items: [], ...(wdata.images || {})}),
-  put(next) { wsave('images', {...this.cfg(), ...next}); this.draw(); if ($('imgManage')?.open) this.manage(); if ($('imgFull')?.open) this.full(); },
+  cfg: () => ({title: '', intervalSec: 5, items: [], ...(wdata[K] || {})}),
+  put(next) { wsave(K, {...this.cfg(), ...next}); this.draw(); if ($('imgManage' + S)?.open) this.manage(); if ($('imgFull' + S)?.open) this.full(); },
   note(text) { document.querySelectorAll('.imgNote').forEach(n => { n.textContent = text; }); },
-  remember(top = 0, left = 0) { localStorage.imgView = JSON.stringify({index: this.index, top, left}); },
+  remember(top = 0, left = 0) { localStorage['imgView' + S] = JSON.stringify({index: this.index, top, left}); },
   async addFiles(files) {
     const room = IMG_MAX - this.cfg().items.length, take = [...files].slice(0, Math.max(0, room)), skipped = files.length - take.length;
     const added = [];
@@ -722,10 +745,10 @@ W.images = {
       files.length ? this.addFiles(files) : this.note('클립보드에 이미지가 없습니다. 화면을 캡처한 뒤 다시 눌러 주세요.');
     } catch { this.note('클립보드 읽기 권한이 필요합니다. 권한을 허용하거나 Ctrl+V 로 붙여넣어 주세요.'); }
   },
-  pickFile() { $('imgFile').click(); },
+  pickFile() { $('imgFile' + S).click(); },
   go(step) {
     const n = this.cfg().items.length;
-    if (n) { this.index = (this.index + step + n) % n; this.spent = 0; this.draw(); this.remember(); if ($('imgFull')?.open) this.full(); }
+    if (n) { this.index = (this.index + step + n) % n; this.spent = 0; this.draw(); this.remember(); if ($('imgFull' + S)?.open) this.full(); }
   },
   download(item) {
     if (!item.src.startsWith('/uploads/')) return open(item.src, '_blank', 'noopener');
@@ -734,19 +757,19 @@ W.images = {
     a.download = decodeURIComponent(item.src.slice(9)).replace(/^[0-9a-f]{8}_/, '');
     a.click();
   },
-  draw(el = wbody('images')) {
+  draw(el = wbody(K)) {
     if (!el) return;
     const c = this.cfg(), items = c.items;
-    document.querySelector('#w-images h2').textContent = c.title.trim() || this.name;
-    wtools('images', '<button class="icon" type="button" data-a="manage" title="관리" aria-label="이미지 관리">⚙</button>');
-    document.querySelector('#w-images .tools').onclick = e => { if (e.target.dataset.a) this.manage(); };
-    if (!document.querySelector('#imgFile')) {
-      document.body.insertAdjacentHTML('beforeend', '<input id="imgFile" type="file" accept="image/*" multiple hidden>');
-      $('imgFile').onchange = e => { this.addFiles(imageFiles(e.target.files)); e.target.value = ''; };
+    document.querySelector(`#w-${K} h2`).textContent = wtitle(K) || c.title.trim() || this.name;
+    wtools(K, '<button class="icon" type="button" data-a="manage" title="관리" aria-label="이미지 관리">⚙</button>');
+    document.querySelector(`#w-${K} .tools`).onclick = e => { if (e.target.dataset.a) this.manage(); };
+    if (!$('imgFile' + S)) {
+      document.body.insertAdjacentHTML('beforeend', `<input id="imgFile${S}" type="file" accept="image/*" multiple hidden>`);
+      $('imgFile' + S).onchange = e => { this.addFiles(imageFiles(e.target.files)); e.target.value = ''; };
     }
     if (!this.restored && items.length) {
       this.restored = true;
-      const v = JSON.parse(localStorage.imgView || '{}');
+      const v = JSON.parse(localStorage['imgView' + S] || '{}');
       if (v.index > 0 && v.index < items.length) this.index = v.index;
       this.view = v;
     }
@@ -791,7 +814,7 @@ W.images = {
     if (a === 'save') this.download(item);
   },
   full() {
-    const c = this.cfg(), box = wDialog('imgFull', c.title.trim() || this.name), item = c.items[this.index];
+    const c = this.cfg(), box = wDialog('imgFull' + S, c.title.trim() || this.name), item = c.items[this.index];
     if (!item) return box.close();
     wpopBody(box).innerHTML = `<div class="imgStage imgBig"><div class="imgScroll" style="cursor:default"><img src="${esc(slideSrc(item))}" alt="${esc(item.caption || '')}"></div>${c.items.length > 1 ? '<button class="imgNav" type="button" data-a="prev" aria-label="이전 이미지" style="left:6px">‹</button><button class="imgNav" type="button" data-a="next" aria-label="다음 이미지" style="right:6px">›</button>' : ''}<div class="imgBar" style="opacity:1"><button type="button" data-a="paste" aria-label="붙여넣기">📋</button><button type="button" data-a="save" aria-label="내려받기">⬇</button></div></div><div class="small imgCap">${esc(item.caption)} <span class="muted">${this.index + 1} / ${c.items.length}</span></div><div class="small err imgNote"></div>`;
     wpopBody(box).querySelector('.imgStage').onclick = e => this.act(e.target.dataset.a, item);
@@ -800,12 +823,12 @@ W.images = {
     if (!box.open) box.showModal();
   },
   manage() {
-    const c = this.cfg(), box = wDialog('imgManage', '이미지 관리');
+    const c = this.cfg(), box = wDialog('imgManage' + S, '이미지 관리');
     const body = wpopBody(box);
     body.innerHTML = `<div class="unitRow"><label class="small" style="flex:1">제목 <input class="field" data-f="title" value="${esc(c.title)}" maxlength="40"></label><label class="small" style="width:8em">자동 넘김(초, 0은 끔) <input class="field" data-f="interval" type="number" min="0" max="60" value="${c.intervalSec}"></label></div><div class="imgDrop" tabindex="0">파일을 끌어다 놓거나 여기를 누른 뒤 Ctrl+V <span><button class="pill ghost" type="button" data-a="file">＋ 파일</button> <button class="pill ghost" type="button" data-a="paste">붙여넣기</button></span></div><form class="add"><input placeholder="이미지 주소 (https://…)" aria-label="이미지 주소"><button class="pill" type="submit">주소 추가</button></form><div class="small err imgNote"></div><div class="imgRows">${c.items.map((x, i) => `<div class="line imgRow" data-id="${x.id}"><img src="${esc(slideSrc(x))}" alt=""><input class="field" data-cap value="${esc(x.caption)}" placeholder="설명" aria-label="${i + 1}번째 설명" maxlength="100"><button class="icon" type="button" data-move="-1" aria-label="위로"${i ? '' : ' disabled'}>▲</button><button class="icon" type="button" data-move="1" aria-label="아래로"${i < c.items.length - 1 ? '' : ' disabled'}>▼</button><button class="icon" type="button" data-del aria-label="지우기">×</button></div>`).join('') || '<div class="none">이미지가 없습니다</div>'}</div>`;
     const clampSec = v => v <= 0 ? 0 : Math.min(60, Math.max(2, v || 5));
-    body.querySelector('[data-f=title]').onchange = e => { wsave('images', {...this.cfg(), title: e.target.value}); this.draw(); };
-    body.querySelector('[data-f=interval]').onchange = e => { e.target.value = clampSec(+e.target.value); wsave('images', {...this.cfg(), intervalSec: +e.target.value}); };
+    body.querySelector('[data-f=title]').onchange = e => { wsave(K, {...this.cfg(), title: e.target.value}); this.draw(); };
+    body.querySelector('[data-f=interval]').onchange = e => { e.target.value = clampSec(+e.target.value); wsave(K, {...this.cfg(), intervalSec: +e.target.value}); };
     body.querySelector('form').onsubmit = e => { e.preventDefault(); this.addUrl(e.target[0].value); };
     const drop = body.querySelector('.imgDrop');
     drop.onclick = e => { if (e.target.dataset.a === 'file') this.pickFile(); if (e.target.dataset.a === 'paste') this.pasteButton(); };
@@ -816,7 +839,7 @@ W.images = {
     rows.onchange = e => {
       if (!('cap' in e.target.dataset)) return;
       const id = e.target.closest('.imgRow').dataset.id;
-      wsave('images', {...this.cfg(), items: this.cfg().items.map(x => x.id === id ? {...x, caption: e.target.value} : x)});
+      wsave(K, {...this.cfg(), items: this.cfg().items.map(x => x.id === id ? {...x, caption: e.target.value} : x)});
       this.draw();
     };
     rows.onclick = e => {
@@ -829,11 +852,12 @@ W.images = {
     if (!box.open) box.showModal();
   },
   tick() {
-    const c = this.cfg(), sec5 = c.intervalSec, el = wbody('images');
-    if (!sec5 || c.items.length < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches || el.matches(':hover') || el.contains(document.activeElement) || $('imgFull')?.open || $('imgManage')?.open) return;
+    const c = this.cfg(), sec5 = c.intervalSec, el = wbody(K);
+    if (!sec5 || c.items.length < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches || el.matches(':hover') || el.contains(document.activeElement) || $('imgFull' + S)?.open || $('imgManage' + S)?.open) return;
     if (++this.spent >= sec5) this.go(1);
   },
-};
+});
+W.images = imagesWidget('images');
 
 // ── 외출복 ── 참고 앱의 체감 구간·활동·위험 규칙을 옮겼다. 시간별 예보(Open-Meteo)를 그대로 쓴다
 const OUT_ACTS = {urban_walk: ['🏙️', '산책'], picnic: ['🧺', '소풍'], river: ['🌊', '강변'], beach: ['🏖️', '해변'], running: ['🏃', '달리기'], cycling: ['🚴', '자전거'], hiking: ['🏔️', '등산'], golf: ['⛳', '골프']};
@@ -1105,3 +1129,35 @@ W.outfit = {
     else if (n % 600 === 0) this.draw();
   },
 };
+
+// ── 맛집 지도 ── 지도·입력·드라이브 읽기는 /map 화면(map.html)이 맡는다. 대시보드 CSP 밖에서 TMAP 을 읽기 위해서다
+W.matzip = {
+  name: '맛집 지도', icon: '🍜', about: '가게 이름·주소로 찾아 지도에 표시하고, 핀을 누르면 정보를 봅니다. 드라이브 \'테디/맛집\' 폴더 파일도 함께 가져옵니다',
+  draw(el = wbody('matzip')) {
+    if (!el) return;
+    wtools('matzip', '<button class="icon" type="button" data-a="full" title="크게 보기" aria-label="맛집 지도 크게 보기">⤢</button>');
+    document.querySelector('#w-matzip .tools').onclick = e => { if (e.target.dataset.a === 'full') this.full(); };
+    if (!el.querySelector('iframe')) el.innerHTML = '<iframe class="mzframe" src="/map" title="맛집 지도" loading="lazy"></iframe>';
+  },
+  full() {
+    const box = wDialog('mzPop', '맛집 지도');
+    box.classList.add('mzpop');
+    wpopBody(box).innerHTML = '<iframe class="mzframe" src="/map?list" title="맛집 지도 크게 보기"></iframe>';
+    box.onclose = () => { const f = document.querySelector('#w-matzip iframe'); if (f) f.src = '/map'; };  // 크게 보기에서 고친 내용을 위젯에도 반영
+    box.showModal();
+  },
+};
+
+// ── 메모지 ── 적으면 바로 저장. 용도별로 여러 개 둔다(제목은 속성에서)
+const noteWidget = K => ({
+  name: '메모지', icon: '🗒️', about: '포스트잇처럼 짧은 글을 적어 둡니다. 용도별로 여러 개',
+  draw(el = wbody(K)) {
+    if (!el || el.contains(document.activeElement)) return;  // 적는 중에는 다른 기기 내용으로 덮지 않는다
+    el.innerHTML = '<textarea class="noteText" placeholder="여기에 적으면 바로 저장됩니다" aria-label="메모지" maxlength="20000"></textarea>';
+    const box = el.firstChild;
+    box.value = wdata[K]?.text || '';
+    box.oninput = () => { clearTimeout(this.timer); this.timer = setTimeout(() => wsave(K, {text: box.value}).catch(err => alert(err.message)), 600); };
+  },
+});
+W.note = noteWidget('note');
+Object.assign(MULTI, {links: linksWidget, images: imagesWidget, note: noteWidget});

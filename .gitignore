@@ -6,3 +6,6 @@ __pycache__/
 지침/
 산출물/
 백업_*/
+
+.vercel
+.env*

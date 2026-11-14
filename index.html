@@ -202,6 +202,8 @@ a.line:hover .t, .mail:hover .t { color: var(--green); }
 #netNote { position: fixed; top: 10px; right: 16px; z-index: 30; max-width: min(420px, calc(100vw - 32px)); padding: 7px 14px; border-radius: 12px; font-size: calc(13px * var(--fs));
   color: #fff; background: #16a34a; box-shadow: var(--glass-shade); }
 #netNote.bad { background: #dc2626; }
+#webq { position: fixed; bottom: 16px; left: 16px; z-index: 30; max-width: min(380px, calc(100vw - 32px)); padding: 10px 12px; border-radius: 12px; background: #fff; color: #111; box-shadow: 0 4px 16px rgba(0,0,0,.18); font-size: calc(13px * var(--fs)); }
+#webq li { margin: 6px 0; } #webq button { margin-left: 6px; }
 .line.mem { align-items: center; gap: 8px; padding: 3px 2px; }
 .line.mem b { flex: 1; min-width: 0; }
 .line.mem .amt { color: var(--muted); white-space: nowrap; }
@@ -475,11 +477,22 @@ a.att:hover { background: var(--tint); }
   .grow, #newsCard { height: 330px; }
   #marketCard { height: 560px; }
   .card[style*="--ph"] { height: var(--ph) !important; }
-  body:not(.locked) .sizer {
-    display: block; position: sticky; bottom: -4px; z-index: 2; flex: none; grid-column: 1 / -1; height: 20px; margin-top: 2px;
-    border-radius: 6px; background: var(--tint); color: var(--muted); font-size: 12px; line-height: 20px; text-align: center; cursor: ns-resize; touch-action: none; user-select: none;
-  }
 }
+/* 고정을 풀면 카드마다 아래 손잡이로 높이를 따로 정한다. 두 번 누르면 자동 높이로 */
+body:not(.locked) .sizer {
+  display: block; position: sticky; bottom: -4px; z-index: 2; flex: none; grid-column: 1 / -1; height: 20px; margin-top: 2px;
+  border-radius: 6px; background: var(--tint); color: var(--muted); font-size: 12px; line-height: 20px; text-align: center; cursor: ns-resize; touch-action: none; user-select: none;
+}
+/* 넓은 화면: 높이를 정한 카드가 많아 열을 넘치면 그 열만 스크롤한다 */
+@media (min-width: 1241px) {
+  .col { overflow: hidden auto; scrollbar-width: none; }
+  .col::-webkit-scrollbar { display: none; }
+  .col > .card { min-height: 90px; }
+}
+.wbadge { display: inline-block; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--tint); vertical-align: 1px; }
+.wbadge.many { color: #fff; background: var(--green); }
+.wpickHead { margin: 8px 0 2px; font-weight: 700; }
+.noteText { flex: 1; min-height: 60px; resize: none; border: 0; outline: 0; padding: 2px; color: inherit; background: transparent; font: inherit; line-height: 1.5; }
 /* 휴대폰: 채팅이 기본, 카드 판은 버튼으로 바꿔 본다 */
 .phone { display: none; }
 /* 위젯 */
@@ -490,6 +503,10 @@ a.att:hover { background: var(--tint); }
 .wpop { width: min(720px, 94vw); max-height: 90dvh; overflow: auto; }
 .wpopBody { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
 .wpopBody h3 { margin: 6px 0 2px; }
+.mzframe { display: block; width: 100%; height: 100%; min-height: 340px; border: 0; border-radius: 10px; background: var(--card); }
+.mzpop { width: min(1200px, 96vw); height: 90dvh; }
+.mzpop .wpopBody { height: calc(100% - 40px); }
+.mzpop .mzframe { min-height: 0; }
 .wplaces { display: flex; gap: 4px; flex-wrap: wrap; flex: none; }
 .wplaces .pill { height: auto; min-height: 24px; padding: 1px 9px; font-weight: 500; }
 .werr { color: var(--up); font-size: calc(12px * var(--fs, 1)); }
@@ -530,8 +547,8 @@ a.att:hover { background: var(--tint); }
 .vtitle .grip { position: absolute; top: 4px; right: 8px; z-index: 1; background: var(--card); border-radius: 5px; }
 .vtitle .wbody { grid-area: 1 / 2 / 3 / 3; }
 @media (min-width: 761px) {  /* 휴대폰은 손가락으로 누를 크기를 유지한다 */
-  #w-links .add { gap: 3px; }
-  #w-links .add input, #w-links .add .pill { height: 14px; padding: 0 6px; font-size: max(8px, calc(7px * var(--fs))); line-height: 1; }
+  [id^="w-links"] .add { gap: 3px; }
+  [id^="w-links"] .add input, [id^="w-links"] .add .pill { height: 14px; padding: 0 6px; font-size: max(8px, calc(7px * var(--fs))); line-height: 1; }
 }
 .wxhours { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px; }
 .wxhours > div { flex: none; display: flex; flex-direction: column; align-items: center; gap: 1px; }
@@ -547,7 +564,7 @@ a.att:hover { background: var(--tint); }
 .calcKeys button:hover { color: var(--green); }
 .calcKeys .eq { background: var(--green); color: #fff; }
 .wchips { display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; }
-#w-links .wchips { flex: 1; overflow: auto; }
+[id^="w-links"] .wchips { flex: 1; overflow: auto; }
 .wlink { display: inline-flex; align-items: center; border: 1px solid var(--hair); border-radius: 999px; padding-left: 4px; max-width: 100%; }
 .wlink a { display: inline-flex; align-items: center; gap: 4px; font-size: calc(15px * var(--fs)); font-weight: 700; color: inherit; text-decoration: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wlink[style] { border-color: var(--lc); background: color-mix(in srgb, var(--lc) 18%, transparent); }
@@ -690,9 +707,7 @@ a.att:hover { background: var(--tint); }
             <label class="switch" title="레나 켜기·끄기. 끄면 테디가 모두 맡습니다"><input id="lenaOn" type="checkbox" aria-label="레나 켜기"><i></i></label>
           </div>
           <div class="gauges">
-            <div class="gauge" id="lenaToday"><div><span class="muted small">오늘 사용</span><b id="lenaCalls">–</b></div></div>
             <div class="gauge" id="grokWeek"><div><span class="muted small">그록 주간</span><span class="muted small" id="grokReset"></span><b id="grokPct">–</b></div><div class="bar-mini"><i id="grokBar"></i></div></div>
-            <div class="gauge" id="lenaWeek"><div><span class="muted small">빌드 주간</span><span class="muted small" id="lenaReset"></span><b id="lenaPct">–</b></div><div class="bar-mini"><i id="lenaBar"></i></div></div>
           </div>
           <div class="pick" style="margin-bottom:0">
             <label>모델<select id="lenaModel"></select></label>
@@ -879,9 +894,31 @@ a.att:hover { background: var(--tint); }
 </form></div>
 
 <div id="netNote" role="status" hidden></div>
+<div id="webq" hidden></div>
 <script src="/widgets.js"></script>
 <script>
 const $ = id => document.getElementById(id);
+// ── 웹 주소(Vercel): PC 가 꺼져 있으면 /api/ 를 PC 대신 웹 함수(/w/)로 부른다. PC 가 다시 켜지면 새로고침한다 ──
+let offline = false;
+if (location.hostname.endsWith('.vercel.app')) {
+  const real = window.fetch.bind(window);
+  const pcUp = res => res.status < 500 || (res.headers.get('Content-Type') || '').includes('json');  // PC 는 오류도 JSON 으로 답한다
+  const goOffline = () => {
+    if (offline) return;
+    offline = true;
+    netNote('PC 가 꺼져 있습니다. 일정·메일·메모는 되고, 채팅은 맡겨 두면 PC 가 켜질 때 처리합니다', true);
+    setInterval(async () => { try { if (pcUp(await real('/api/auth'))) location.reload(); } catch {} }, 60000);
+  };
+  // ponytail: 게이트웨이 시간 초과(504)도 꺼짐으로 보고 웹 함수로 다시 보낸다. PC 가 이미 받은 보내기라면 두 번 맡겨질 수 있다
+  window.fetch = async (url, opt) => {
+    if (typeof url !== 'string' || !url.startsWith('/api/')) return real(url, opt);
+    if (!offline) {
+      try { const res = await real(url, opt); if (pcUp(res)) return res; } catch {}
+      goOffline();
+    }
+    return real('/w/' + url.slice(5), opt);
+  };
+}
 const scroll = $('scroll'), thread = $('thread'), input = $('input');
 let shown = null, ready = false, current = null, stream = null, busy = false, uploading = 0, pending = [], drag = 0;
 let workFolder = '', workAt = '', workRO = false;  // 이 대화의 작업 폴더, 폴더 고르기 창에서 보고 있는 곳, 읽기만
@@ -913,7 +950,9 @@ $('lockBox').addEventListener('submit', async e => {
   if (res.ok) { $('lock').classList.remove('on'); $('lockMsg').textContent = ''; unlocked?.(); if (ready) location.reload(); }
   else $('lockMsg').textContent = (await res.json()).error;
 });
-$('pin').addEventListener('input', () => { if ($('pin').value.length === 4) $('lockBox').requestSubmit(); });
+$('pin').addEventListener('input', () => { if ($('pin').maxLength === 4 && $('pin').value.length === 4) $('lockBox').requestSubmit(); });
+// 바깥(인터넷)에서 열면 4자리 대신 긴 웹 비밀번호를 받는다. Enter 로 보낸다
+fetch('/api/auth').then(r => r.json()).then(a => { if (a.web) Object.assign($('pin'), {maxLength: 64, inputMode: 'text', placeholder: '웹 비밀번호 (Enter)'}); }).catch(() => {});
 
 // ── 맨 위 시계 ──
 function tick() {
@@ -943,13 +982,6 @@ function drawAgent() {
   }
   $('model').value = s.model; $('effort').value = s.effort; $('enabled').checked = s.enabled;
   $('lenaModel').value = s.lena.model; $('lenaEffort').value = s.lena.effort; $('lenaOn').checked = s.lena.enabled;
-  const lu = state.lenaLimit || {};
-  const ls = state.lenaSpend || {today: {}, week: {}}, usd = v => '$' + (v || 0).toFixed(2);
-  $('lenaCalls').textContent = `${ls.today.turns || 0}회 · ${usd(ls.today.cost)}`;
-  $('lenaToday').title = '오늘 그록 대화 회차와 그록이 표시한 환산 비용입니다(청구액 아님).';
-  // 그록은 정수 % 만 줘서 1% 미만 주에는 0% 로 온다. 실제로 썼으면 <1% 와 환산 비용을 함께 보인다
-  $('lenaPct').textContent = !lu.used && ls.week.cost ? '<1%' : pct(lu.used); $('lenaBar').style.width = pct(lu.used || 0); $('lenaReset').textContent = resetText(lu.reset, true);
-  $('lenaWeek').title = `Grok Build(레나·CLI) 사용량입니다. 이번 주 환산 비용 ${usd(ls.week.cost)}.` + (lu.updated ? ` 마지막 확인 ${new Date(lu.updated * 1000).toLocaleString('ko-KR')}${lu.extra ? ' · 추가 결제 사용 있음' : ''}` : ' 아직 읽지 못했습니다');
   // grok.com 웹 사용량 화면의 한도들. 그중 가장 많이 쓴 것(보통 주간 Grok Bot)을 보이고 나머지는 툴팁에 둔다
   const gw = state.grokWeb || {}, lims = gw.limits || [], top = lims.reduce((a, b) => (b.used > (a ? a.used : -1) ? b : a), null);
   $('grokPct').textContent = top ? pct(top.used) : '–'; $('grokBar').style.width = pct(top ? top.used : 0); $('grokReset').textContent = top ? resetText(top.reset, true) : '';
@@ -1024,15 +1056,34 @@ async function loadDash() {
     drawKind('todo'); drawKind('memo');
   }
   syncWidgets();
+  drawWebq();
   return state;
 }
+// 웹에서 맡긴 일. 메일 보내기·삭제·결제는 '확인' 상태로 멈춰 있다가 실행을 눌러야 PC 가 처리한다
+function drawWebq() {
+  const box = $('webq'), items = state.webq || [];
+  const label = {wait: '대기', confirm: '확인 필요', run: '처리 중', error: '실패'};
+  box.hidden = !items.length;
+  box.innerHTML = '<b>맡긴 일</b><ul style="margin:4px 0 0;padding-left:18px">' + items.map(q => `<li>[${label[q.status]}] ${esc(q.text.slice(0, 60))}`
+    + (q.status === 'confirm' || q.status === 'error' ? ` <button data-q="${q.id}" data-act="ok">실행</button>` : '')
+    + (q.status !== 'run' ? ` <button data-q="${q.id}" data-act="cancel">취소</button>` : '')
+    + (q.result ? `<div class="muted small">${esc(q.result.slice(0, 120))}</div>` : '') + '</li>').join('') + '</ul>';
+}
+$('webq').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-q]');
+  if (!b) return;
+  if (b.dataset.act === 'ok' && !confirm('이 일을 실행할까요?\n' + b.closest('li').firstChild.textContent)) return;
+  try { await api('/api/webq', {id: b.dataset.q, action: b.dataset.act}); } catch (err) { return alert(err.message); }
+  loadDash();
+});
 // [입력창에 보이는 글, 보낼 때 바꿀 글]. 긴 주소·메일 ID 는 입력창에 보이지 않고, 보낼 때 제목에 링크로 붙는다
 let inputLinks = [];
 function hand(text, links = []) { inputLinks = links; showBoard(false); input.value = text; resize(); input.focus(); }
 const noBr = t => String(t).replace(/[[\]]/g, '');
 const newsRef = n => [`[기사] ${n.title}`, `[기사] [${noBr(n.title)}](${n.link})`];
 // Gmail 의 16자리 id 는 메일·스레드 id 이고, 웹 주소는 그 10진수를 쓴다(Gmail 도구의 viewUrl 과 같은 꼴, 2026-11-03 확인)
-const mailUrl = id => 'https://mail.google.com/mail/u/0/' + (/^[0-9a-f]{16}$/.test(id) ? `#all/thread-f:${BigInt('0x' + id)}` : `#inbox/${id}`);
+const mailBox = id => 'https://mail.google.com/mail/u/' + ([...state.feed.mail, ...mailStars()].find(m => m.id === id)?.acct || 0) + '/';  // 메일을 받은 계정으로 연다
+const mailUrl = id => mailBox(id) + (/^[0-9a-f]{16}$/.test(id) ? `#all/thread-f:${BigInt('0x' + id)}` : `#inbox/${id}`);
 const mailRef = m => { const tail = ` · ${m.from} · ${m.date}`, sub = m.subject || '(제목 없음)';
   return [`[메일] ${sub}${tail}`, `[메일] [${noBr(sub)}](${mailUrl(m.id)})${tail} (Gmail ID ${m.id})`]; };
 const eventRef = ev => { const tail = ` · ${ev.start}${ev.end ? ' ~ ' + ev.end : ''}${ev.location ? ' · ' + ev.location : ''}`;
@@ -1077,7 +1128,7 @@ async function loadNews() {
   $('newsTabs').innerHTML = state.topics.map(t => `<span class="tabs" style="margin:0"><button type="button" data-topic="${esc(t)}" aria-pressed="${t === topic}">${esc(t)}</button></span>`).join('');
   try {
     newsItems = await api('/api/news?topic=' + encodeURIComponent(topic));
-    $('news').innerHTML = newsItems.map((n, i) => `<details class="line ev" data-i="${i}"><summary><button class="heart" type="button" data-heart="${i}" aria-pressed="${newsLiked(n)}" title="관심 있음 — 테디가 기억합니다" aria-label="관심 기사로 표시">${newsLiked(n) ? '♥' : '♡'}</button><span class="body"><span class="t">${esc(n.title)}<span class="src"> - ${esc(n.source)}</span>${n.pick ? '<span class="src" style="color:#e11d48" title="하트에서 배운 검색어로 더 찾은 기사"> · ♥관심</span>' : ''}</span>${n.orig ? `<span class="sub" lang="ja" style="display:block;white-space:normal">원제: ${esc(n.orig)}</span>` : ''}<time>${new Date(n.when * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'})}</time></span></summary><div class="evMore"><a class="go" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><span class="sum">요약을 읽는 중입니다</span><b>기사로 이동 ↗</b></a><button class="ask" style="opacity:1;margin-top:3px" type="button" data-news="${i}">비서에게</button></div></details>`).join('') || '<div class="none">기사가 없습니다</div>';
+    $('news').innerHTML = newsItems.map((n, i) => `<details class="line ev" data-i="${i}"><summary><button class="heart" type="button" data-heart="${i}" aria-pressed="${newsLiked(n)}" title="관심 있음 — 테디가 기억합니다" aria-label="관심 기사로 표시">${newsLiked(n) ? '♥' : '♡'}</button><span class="body"><span class="t">${esc(n.title)}<span class="src"> - ${esc(n.source)}</span></span>${n.orig ? `<span class="sub" lang="ja" style="display:block;white-space:normal">원제: ${esc(n.orig)}</span>` : ''}<time>${new Date(n.when * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'})}</time></span></summary><div class="evMore"><a class="go" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><span class="sum">요약을 읽는 중입니다</span><b>기사로 이동 ↗</b></a><button class="ask" style="opacity:1;margin-top:3px" type="button" data-news="${i}">비서에게</button></div></details>`).join('') || '<div class="none">기사가 없습니다</div>';
   } catch (err) { $('news').innerHTML = `<div class="alert">${esc(err.message)}</div>`; }
 }
 
@@ -1139,7 +1190,7 @@ function snapTab() {
 function saveBoard() {
   if (zoomed) return;  // 확대한 카드는 판 밖에 있다. 닫을 때 저장한다
   snapTab();
-  localStorage.board = JSON.stringify({font: boardFont, fontV: 2, widgets: true, chatAdj, chatFont, tabs, tabNow, locked: boardLocked});
+  localStorage.board = JSON.stringify({font: boardFont, fontV: 2, cardsV: 3, widgets: true, chatAdj, chatFont, tabs, tabNow, locked: boardLocked});
   const plan = tabPlan(), text = JSON.stringify(plan);
   if (text !== tabSeen) { tabSeen = text; wsave('tabPlan', plan).catch(() => {}); }  // 탭 이름·순서·카드 위치만 기기끼리 나눈다. 크기와 글자는 기기별이다
 }
@@ -1189,7 +1240,8 @@ function loadBoard() {
   layTab(tabs[tabNow]);
   // 이 카드가 생기기 전에 저장한 배치에서도 일정 아래에 둔다
   const listed = tabs.flatMap(t => (t.cards || []).flat());
-  if (listed.length && !listed.some(c => c.id === 'outputCard')) $('eventCard').after($('outputCard'));
+  if (saved.cardsV === 3) Object.keys(BUILTIN).forEach(id => { if (!listed.some(c => c.id === id)) $('stash').append($(id)); });  // 위젯 창에서 뺀 카드
+  else if (listed.length && !listed.some(c => c.id === 'outputCard')) $('eventCard').after($('outputCard'));
   if (!saved.widgets) $('agent').before(makeWidget('w-weather'));  // 날씨만 기본으로 비서 위에 둔다
   drawTabs();
   snapTab();
@@ -1262,7 +1314,8 @@ function dragTab(e, span) {
 }
 const forgetCard = id => tabs.forEach((t, i) => { if (i !== tabNow && t.cards) t.cards = t.cards.map(list => list.filter(c => c.id !== id)); });
 // 다른 열로 옮기면 저장된 높이 비율이 맞지 않으므로 그 두 열은 고르게 다시 나눈다
-const evenCol = col => { col.style.removeProperty('--rest'); [...col.children].forEach(c => { c.style.flex = c.id === 'agent' || c.id === 'w-weather' ? '' : '1 1 0'; }); };
+const fixedH = c => /^0 0 \d/.test(c.style.flex);  // 손잡이로 높이를 정한 카드
+const evenCol = col => { col.style.removeProperty('--rest'); [...col.children].forEach(c => { if (!fixedH(c)) c.style.flex = c.id === 'agent' || c.id === 'w-weather' ? '' : '1 1 0'; }); };
 function track(e, onMove, onEnd) {
   e.preventDefault();
   document.body.style.userSelect = 'none';
@@ -1296,7 +1349,7 @@ function dragWidth(e) {
 // 지금 높이를 비율로 굳힌다. 창 크기가 바뀌면 같은 비율로 함께 늘고 준다
 function freezeCol(col, list) {
   const start = heights(list), rest = parseFloat(getComputedStyle(col, '::after').height) || 0;
-  list.forEach((c, k) => { c.style.flex = `${start[k]} 1 0`; });
+  list.forEach((c, k) => { if (!fixedH(c)) c.style.flex = `${start[k]} 1 0`; });
   col.style.setProperty('--rest', rest);
   return {start, rest};
 }
@@ -1319,10 +1372,21 @@ function dragHeight(e) {
     list[i].style.flex = `${start[i] - d} 1 0`;
   });
 }
-function dragSize(e, card) {  // 좁은 화면은 한 줄이라 이 카드의 높이만 바꾼다
+function dragSize(e, card) {  // 이 카드의 높이만 바꾼다. 넓은 화면은 열 안에서 그 높이로 고정된다
   const h = card.getBoundingClientRect().height, y = e.clientY;
-  track(e, ev => card.style.setProperty('--ph', Math.round(Math.max(MIN_H, h + ev.clientY - y)) + 'px'));
+  track(e, ev => {
+    const px = Math.round(Math.max(MIN_H, h + ev.clientY - y)) + 'px';
+    wide() ? (card.style.flex = '0 0 ' + px) : card.style.setProperty('--ph', px);
+  });
 }
+cols.addEventListener('dblclick', e => {  // 손잡이를 두 번 누르면 자동 높이로 되돌린다
+  const card = e.target.closest('.sizer')?.closest('.card');
+  if (!card || boardLocked) return;
+  if (wide()) card.style.flex = card.id === 'agent' || card.id === 'w-weather' ? '' : '1 1 0';
+  else card.style.removeProperty('--ph');
+  saveBoard();
+  dispatchEvent(new Event('resize'));
+});
 function dragCard(e, card) {
   const line = $('dropLine');
   let col = null, before = null, tab = null;
@@ -1366,10 +1430,25 @@ function showProps(card, button) {
   propsCard = card;
   const pct = Math.round((card.style.getPropertyValue('--own') || 1) * 100), box = button.getBoundingClientRect();
   $('propsName').textContent = card.getAttribute('aria-label');
-  $('propsDrop').hidden = !card.id.startsWith('w-');
+  $('propsDrop').hidden = false;
   $('propsFont').value = pct; $('propsNow').textContent = pct + '%';
   $('propsExtra').replaceChildren();
-  W[card.id.slice(2)]?.props?.($('propsExtra'));
+  if (card.id.startsWith('w-')) {  // 위젯 제목. 같은 위젯을 여러 개 둘 때 용도를 적는다
+    const key = card.id.slice(2), row = document.createElement('label');
+    row.innerHTML = '<span>제목</span><input class="field" maxlength="30" style="width:130px">';
+    const box = row.querySelector('input');
+    box.value = wtitle(key);
+    box.placeholder = wdef(key).name;
+    box.onchange = () => {
+      const titles = {...wdata.titles}, text = box.value.trim();
+      text ? (titles[key] = text) : delete titles[key];
+      wsave('titles', titles).catch(err => alert(err.message));
+      wdef(key).draw(card.querySelector('.wbody'));
+      card.querySelector('.head h2').textContent = text || wdef(key).name;
+    };
+    $('propsExtra').append(row);
+  }
+  wdef(card.id.slice(2))?.props?.($('propsExtra'));
   $('props').style.left = clamp(box.left - 100, 8, innerWidth - 240) + 'px';
   $('props').showPopover();
   $('props').style.top = clamp(box.bottom + 4, 8, innerHeight - $('props').offsetHeight - 8) + 'px';
@@ -1382,7 +1461,7 @@ function setOwn(pct) {
 const addGrip = c => {
   (c.querySelector('.head, .who') || c).insertAdjacentHTML('beforeend',
     '<div class="grip"><button class="move" type="button" title="끌어서 옮기기" aria-label="항목 옮기기">⠿</button><button class="prop" type="button" title="속성" aria-label="항목 속성">가</button><button class="zoom" type="button" title="크게 보기" aria-label="크게 보기">⛶</button></div>');
-  c.insertAdjacentHTML('beforeend', '<div class="sizer" title="위아래로 끌어 높이 조절">↕</div>');
+  c.insertAdjacentHTML('beforeend', '<div class="sizer" title="위아래로 끌어 높이 조절 · 두 번 누르면 자동 높이">↕</div>');
 };
 document.querySelectorAll('.card').forEach(addGrip);
 // 확대: 같은 카드를 옮기므로 팝업에서 한 일이 그대로 남는다
@@ -2151,6 +2230,12 @@ async function send(e) {
   if (!wasBusy) opening++;
   try {
     const res = await api('/api/send', {id: current, text, files, ...(!current && workFolder ? {folder: workFolder, readonly: workRO} : {})});
+    if (res.queued === 'web') {  // PC 가 꺼져 있어 웹 대기열에 맡겼다
+      input.value = ''; inputLinks = []; pending = []; drawTray(); resize();
+      setBusy(wasBusy);
+      netNote('PC 가 꺼져 있어 맡겨 두었습니다. PC 가 켜지면 처리합니다', false, 8000);
+      return loadDash();
+    }
     current = res.id;
     input.value = ''; inputLinks = []; pending = []; drawTray(); resize();
     drawJobs();
@@ -2328,7 +2413,7 @@ $('news').onclick = e => {
   if (i !== undefined) { const ref = newsRef(newsItems[i]); hand(`@레나 ${ref[0]}\n`, [ref]); }
 };
 function openMail(id) {  // 이 컴퓨터에서는 서버가 크롬으로 연다. 휴대폰 등 다른 기기는 그 기기 브라우저로 연다
-  const url = 'https://mail.google.com/mail/u/0/' + (id ? '#inbox/' + id : '');
+  const url = id ? mailBox(id) + '#inbox/' + id : 'https://mail.google.com/mail/u/0/';
   if (!['127.0.0.1', 'localhost'].includes(location.hostname)) return window.open(url, '_blank', 'noopener');
   api('/api/open', {id}).catch(() => window.open(url, '_blank', 'noopener'));
 }

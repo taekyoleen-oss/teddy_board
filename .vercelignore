@@ -1,0 +1,10 @@
+.env
+.git
+__pycache__
+.playwright-mcp
+백업_*
+지침
+산출물
+비서실장.md
+.env.local
+.vercel
