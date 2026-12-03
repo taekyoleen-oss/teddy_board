@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>원격 입력</title>
+<style>
+  :root { --bg: #111; --line: #2a2a2a; --text: #eee; --dim: #8a8a8a; --ok: #7bd88f; --bad: #ff7676; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px 6px; }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: .05em; }
+  #status { color: var(--dim); font-size: 13px; }
+  #status.ok::before { content: '●'; color: var(--ok); margin-right: 6px; }
+  #status.bad { color: var(--bad); }
+  nav { display: flex; gap: 18px; overflow-x: auto; padding: 4px 16px 0; border-bottom: 1px solid var(--line); }
+  nav button { background: none; border: 0; color: var(--dim); font: inherit; font-size: 17px; padding: 10px 0; border-bottom: 2px solid transparent; white-space: nowrap; }
+  nav button.on { color: var(--text); border-color: var(--text); }
+  .hint { color: var(--dim); font-size: 13px; padding: 8px 16px; margin: 0; }
+  #view { overflow: auto; background: #000; height: calc(100dvh - 350px); min-height: 240px; touch-action: pan-x pan-y pinch-zoom; }
+  #screen { display: block; width: 100%; cursor: crosshair; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #view.full #screen { width: auto; max-width: none; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); }
+  .bar button, .bar input { height: 44px; border-radius: 10px; border: 1px solid var(--line); background: #1b1b1b; color: var(--text); font: inherit; }
+  .bar button { min-width: 48px; padding: 0 12px; }
+  .bar input { flex: 1; min-width: 160px; padding: 0 12px; font-size: 16px; }
+  .bar button.main { background: var(--text); color: #111; border-color: var(--text); font-weight: 600; }
+  footer { display: flex; justify-content: space-between; padding: 4px 16px 16px; color: var(--dim); font-size: 12px; }
+  footer button { background: none; border: 0; color: var(--dim); text-decoration: underline; font: inherit; }
+</style>
+</head>
+<body>
+<header><h1>원격 입력</h1><span id="status">연결 중…</span></header>
+<nav id="sites"></nav>
+<p class="hint">PC 화면을 누르면 그 자리를 클릭합니다. 비밀번호 칸을 누른 뒤 아래 칸에 입력하고 <b>보내기</b>를 누르세요. 두 손가락으로 확대할 수 있습니다.</p>
+<div id="view"><img id="screen" alt="PC 화면"></div>
+<form class="bar" id="typeForm" autocomplete="off">
+  <input id="text" type="password" placeholder="보낼 글자(영문·숫자·기호)" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+  <button class="main" type="submit">보내기</button>
+</form>
+<div class="bar">
+  <button type="button" data-key="back" aria-label="지우기">⌫</button>
+  <button type="button" data-key="tab">Tab</button>
+  <button type="button" data-key="left" aria-label="왼쪽">←</button>
+  <button type="button" data-key="up" aria-label="위">↑</button>
+  <button type="button" data-key="down" aria-label="아래">↓</button>
+  <button type="button" data-key="right" aria-label="오른쪽">→</button>
+  <button type="button" data-key="esc">Esc</button>
+  <button type="button" data-key="enter" aria-label="엔터">↵ Enter</button>
+  <button type="button" id="fit">전체 크기</button>
+</div>
+<footer><span>누른 자리와 글자는 기록하지 않습니다.</span><button type="button" id="refresh">화면 새로</button></footer>
+<script>
+const $ = id => document.getElementById(id);
+const say = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
+async function act(body) {
+  const res = await fetch('/api/remote', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+  setTimeout(shot, 250);
+}
+const run = body => act(body).catch(err => say(err.message, 'bad'));
+
+let busy = false, lastUrl = '';
+async function shot() {
+  if (busy || document.hidden) return;
+  busy = true;
+  try {
+    const res = await fetch('/api/remote/screen', {cache: 'no-store'});
+    if (res.status === 401) { say('먼저 테디에 로그인하세요', 'bad'); location.href = '/'; return; }
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+    const url = URL.createObjectURL(await res.blob());
+    $('screen').src = url;
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = url;
+    say('PC 화면과 이어짐', 'ok');
+  } catch (err) { say(err.message, 'bad'); }
+  finally { busy = false; }
+}
+setInterval(shot, 1000);
+document.addEventListener('visibilitychange', shot);
+
+$('screen').addEventListener('click', e => {
+  const r = e.target.getBoundingClientRect();
+  run({kind: 'click', x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height});
+});
+$('typeForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = $('text').value;
+  $('text').value = '';  // 보낸 글자는 바로 지운다
+  if (text) run({kind: 'text', text});
+});
+document.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => run({kind: 'key', key: b.dataset.key})));
+$('fit').addEventListener('click', () => { const full = $('view').classList.toggle('full'); $('fit').textContent = full ? '맞춤' : '전체 크기'; });
+$('refresh').addEventListener('click', shot);
+
+(async () => {
+  const res = await fetch('/api/remote/sites');
+  if (res.status === 401) { location.href = '/'; return; }
+  if (!res.ok) return say((await res.json().catch(() => ({}))).error || '열 수 없습니다', 'bad');
+  const names = await res.json();
+  $('sites').innerHTML = names.map((n, i) => `<button type="button" data-site="${i}">${n.replace(/[<&>"]/g, '')}</button>`).join('');
+  $('sites').addEventListener('click', e => {
+    const b = e.target.closest('[data-site]');
+    if (!b) return;
+    document.querySelectorAll('[data-site]').forEach(x => x.classList.toggle('on', x === b));
+    run({kind: 'open', site: +b.dataset.site});
+  });
+  shot();
+})();
+</script>
+</body>
+</html>

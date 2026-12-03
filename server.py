@@ -15,6 +15,7 @@ import imaplib
 import ipaddress
 import json
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -47,7 +48,7 @@ FEED_DAYS = 14  # 일정을 며칠 앞까지 볼지
 MAIL_SHOWN = 20  # 메일을 몇 건 보여줄지
 CHROME_PATHS = [os.path.expandvars(rf"%{v}%\Google\Chrome\Application\chrome.exe") for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
 MODELS = {"opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5", "fable": "Fable 5.1"}
-EFFORTS = {"low": "낮음", "medium": "보통", "high": "높음", "xhigh": "매우 높음", "max": "최대",
+EFFORTS = {"auto": "자동(일에 맞춤)", "low": "낮음", "medium": "보통", "high": "높음", "xhigh": "매우 높음", "max": "최대",
            "ultracode": "울트라코드"}  # 울트라코드: 추론 최대 + 요청 앞에 ultracode 를 붙여 여러 에이전트로 나눠 일하게 한다(사용량이 많이 든다)
 NEWS_TOPICS = {"주요": "", "보험": "보험 (신상품 OR 배타적사용권 OR 상품개발 OR 출시)", "경제": "경제", "AI": "인공지능 AI",
                "일본보험": "生命保険 OR 保険制度 OR 保険業法 OR 金融庁 保険"}  # 일본 구글 뉴스에서 찾고 제목을 한국어로 옮긴다
@@ -141,7 +142,7 @@ def sync_drive():
         copy_newer(DRIVE_HOME, PC_HOME)
 
 
-if os.name == "nt" and __name__ == "__main__" and not {"--check", "--lena"} & set(sys.argv):
+if os.name == "nt" and __name__ == "__main__" and not {"--check", "--lena", "--studio", "--brand"} & set(sys.argv):
     start_drive()
     sync_drive()
 # 드라이브가 안 붙으면 PC 사본을 쓴다. 드라이브가 붙으면 서로 맞춘 뒤 다시 켜져 드라이브로 바뀐다
@@ -1135,10 +1136,10 @@ def read_mail():
     accounts, mail, bodies = mail_accounts(), [], {}
     if not accounts:
         return None
-    for user, pw in accounts:
-        got, text = read_inbox(user, pw)
-        mail += got
-        bodies.update(text)
+    with concurrent.futures.ThreadPoolExecutor(len(accounts)) as pool:  # 계정마다 동시에 읽는다(웹 함수 시간 제한)
+        for got, text in pool.map(lambda a: read_inbox(*a), accounts):
+            mail += got
+            bodies.update(text)
     return sorted(mail, key=lambda m: m["date"], reverse=True)[:MAIL_SHOWN], bodies
 
 
@@ -1776,6 +1777,75 @@ def webq_tick():
             sb("PATCH", f"teddy_queue?id=eq.{q['id']}", {"status": "run", "conv": conv["id"], **stamp} if conv else {"status": "error", "result": result[1], **stamp})
 
 
+# ── 웹 사본: 산출물과 등록한 드라이브 폴더 파일을 공용 저장소(Supabase Storage)에도 둔다. PC 가 꺼져도 웹에서 열린다 ──
+FILES_BUCKET = "teddy-files"
+FILE_CAP = 4 * 1024 * 1024  # ponytail: 웹 함수 응답 한도(4.5MB) 때문에 이보다 큰 파일은 사본을 두지 않는다. 필요하면 서명 주소로 바꾼다
+files_seen = None  # 저장소에 올린 사본 목록 {"out/경로": [시각, 크기]}. 처음엔 저장소에서 읽는다
+
+
+def store(method, path, data=None, ctype="application/json", extra=None):
+    url, key = env_value("TEDDY_SUPABASE_URL"), env_value("TEDDY_SUPABASE_KEY")
+    if not url or not key:
+        raise OSError("공용 저장소 설정(TEDDY_SUPABASE_URL·KEY)이 없습니다")
+    headers = {"apikey": key, "Authorization": "Bearer " + key, "Content-Type": ctype, **(extra or {})}
+    with urllib.request.urlopen(urllib.request.Request(f"{url}/storage/v1/{path}", data, headers, method=method), timeout=30) as res:
+        return res.read()
+
+
+def file_key(rel):
+    return hashlib.sha256(rel.encode()).hexdigest()[:40]  # 저장소 이름에는 한글을 못 쓴다
+
+
+def read_shared(top, rel):
+    """산출물(out)·등록한 드라이브 폴더(drv0, drv1…)의 파일 내용. 그 바깥은 내주지 않는다. 웹 함수는 저장소 사본을 읽도록 바꾼다"""
+    root = (OUTPUTS if top == "out" else Path(DRIVE_FOLDERS[int(top.removeprefix("drv"))]["path"])).resolve()
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(rel)
+    return path.read_bytes()
+
+
+def files_scan():
+    found = {"out/" + i["path"]: [i["when"], i["size"]] for i in output_list()}
+    for n, folder in enumerate(DRIVE_FOLDERS):
+        root = Path(folder["path"])
+        for here, dirs, names in os.walk(root):
+            dirs[:] = [d for d in dirs if d[0] != "."]
+            for name in names:
+                if name.lower() != "desktop.ini" and name[0] not in ".~":
+                    info = os.stat(os.path.join(here, name))
+                    found[f"drv{n}/" + (Path(here) / name).relative_to(root).as_posix()] = [info.st_mtime, info.st_size]
+    return found
+
+
+def files_sync():
+    """PC: 바뀐 파일만 올리고 지운 파일은 지운 뒤 목록을 공용 저장소에 적는다"""
+    global files_seen
+    if files_seen is None:
+        try:
+            store("POST", "bucket", json.dumps({"id": FILES_BUCKET, "name": FILES_BUCKET, "public": False}).encode())
+        except urllib.error.HTTPError:
+            pass  # 이미 있다
+        rows = sb("GET", "teddy_kv?select=value&key=eq.files")
+        files_seen = rows[0]["value"] if rows else {}
+    now = files_scan()
+    if now == files_seen:
+        return
+    for rel, (when, size) in now.items():
+        if files_seen.get(rel) != [when, size] and size <= FILE_CAP:
+            try:
+                body = read_shared(*rel.split("/", 1))
+            except OSError:
+                continue  # 구글 문서(.gdoc) 같은 바로가기는 내용이 없다
+            store("POST", f"object/{FILES_BUCKET}/{file_key(rel)}", body, "application/octet-stream", {"x-upsert": "true"})
+    gone = [file_key(rel) for rel in files_seen if rel not in now]
+    if gone:
+        store("DELETE", f"object/{FILES_BUCKET}", json.dumps({"prefixes": gone}).encode())
+    sb("POST", "teddy_kv?on_conflict=key", [{"key": "files", "value": now, "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}],
+       "resolution=merge-duplicates")
+    files_seen = now
+
+
 def web_loop():
     """PC: 30초마다 공용 저장소와 맞추고, 맡긴 일을 처리한다"""
     while True:
@@ -1783,7 +1853,8 @@ def web_loop():
             if kv_sync():
                 save_dash()
             webq_tick()
-        except (OSError, ValueError, KeyError, TypeError) as err:
+            files_sync()
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as err:
             print("공용 저장소:", err, flush=True)
         time.sleep(30)
 
@@ -2062,6 +2133,132 @@ class Run:
             self.cond.notify_all()
 
 
+HEAVY_WORK = re.compile(r"만들|개발|구현|고쳐|고치|수정|바꿔|분석|보고서|리서치|조사|비교|설계|코드|기능|버그|오류|에러|슬라이드|카드뉴스|변환|정리해|작성|검토|계획")
+
+
+def pick_effort(text, files=()):
+    """추론 강도 '자동': 일의 크기에 맞춘다. 울트라코드·최대는 요청에 그 말이 있을 때만 쓴다(오래 걸리고 사용량이 많다)"""
+    t = (text or "").lower()
+    if "ultracode" in t or "울트라코드" in t:
+        return "ultracode"
+    if "ultrathink" in t or "최대 추론" in t:
+        return "max"
+    if HEAVY_WORK.search(t) or files:
+        return "xhigh" if len(t) > 200 or files or t.count("\n") >= 3 else "high"
+    return "low" if len(t) <= 40 else "medium"
+
+
+EFFORT_BUCKET = {"low": "medium", "medium": "medium", "high": "xhigh", "xhigh": "xhigh", "max": "max", "ultracode": "max"}
+LIVE_MAX, LIVE_IDLE = 3, 20 * 60  # 켜 둘 대화 수, 쉬는 대화의 Claude 를 끄는 시간(초)
+live, live_lock = {}, threading.Lock()  # 대화 id 또는 ("spare", 열쇠) -> Live
+
+
+class Live:
+    """켜 둔 Claude Code. 매번 새로 띄우면 기동·시작 훅에 40초쯤 걸려, 대화마다 하나를 켜 두고 다음 말을 이어 보낸다(일반 Claude Code 와 같은 방식)"""
+
+    def __init__(self, cmd, key):
+        self.key, self.used, self.session = key, time.time(), None
+        self.proc = subprocess.Popen([*cmd, "--input-format", "stream-json"], cwd=WORK_DIR, env={**os.environ, "TEDDY_WEB": "1"},  # 인계노트 훅은 이 표시가 있을 때만 돈다
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        self.lines = queue.Queue()
+        threading.Thread(target=self.pump, daemon=True).start()
+
+    def pump(self):
+        for line in self.proc.stdout:
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def alive(self):
+        return self.proc.poll() is None
+
+    def send(self, prompt):
+        while True:  # 앞 턴의 결과 뒤에 늦게 온 이벤트(종료 훅 등)는 버린다
+            try:
+                if self.lines.get_nowait() is None:
+                    raise OSError("켜 둔 Claude 가 꺼져 있습니다")
+            except queue.Empty:
+                break
+        # 프롬프트는 stdin 으로 넘긴다. claude.cmd 인자로 넘기면 cmd.exe 가 줄바꿈·특수문자를 망가뜨린다
+        self.proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}, ensure_ascii=False) + "\n")
+        self.proc.stdin.flush()
+        self.used = time.time()
+
+    def read(self):
+        while (line := self.lines.get()) is not None:
+            yield line
+
+    def close(self):
+        if self.alive():
+            if os.name == "nt":  # claude.cmd 아래의 node 까지 함께 끝낸다
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.proc.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            else:
+                self.proc.kill()
+
+
+def claude_cmd(effort, folder=None, readonly=False):
+    cmd = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+           "--permission-mode", PERMISSION_MODE, "--permission-prompts", "none",
+           "--model", dash["settings"]["model"], "--effort", effort,
+           "--add-dir", str(HERE), *[p for p in [*([folder] if folder else []), str(SHARED), *(f["path"] for f in DRIVE_FOLDERS)] if os.path.isdir(p)],
+           "--append-system-prompt-file", str(GUIDE)]
+    if readonly:
+        cmd += ["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
+    return cmd
+
+
+def live_key(effort, folder, readonly):  # 지침 파일이 바뀌면 새로 띄워 새 지침을 읽게 한다
+    return (dash["settings"]["model"], effort, folder or "", bool(readonly), GUIDE.stat().st_mtime)
+
+
+def spare_buckets():
+    chosen = dash["settings"]["effort"]
+    return ["medium", "xhigh"] if chosen == "auto" else [EFFORT_BUCKET[chosen]]
+
+
+def spare_fill():
+    """새 대화가 기다리지 않게 예비 Claude 를 미리 띄워 둔다(작업 폴더 없는 새 대화용)"""
+    if CLAUDE is None or not dash["settings"]["enabled"]:
+        return
+    with live_lock:
+        want = {("spare", live_key(b, None, False)): b for b in spare_buckets()}
+        for k in [k for k in live if k[0] == "spare" and (k not in want or not live[k].alive())]:
+            live.pop(k).close()
+        for k, bucket in want.items():
+            if k not in live:
+                try:
+                    live[k] = Live(claude_cmd(bucket), k[1])
+                except OSError:
+                    pass
+
+
+def live_loop():
+    time.sleep(20)  # 서버가 먼저 뜨고 나서
+    while True:
+        with live_lock:
+            convs = sorted((k for k in live if k[0] != "spare"), key=lambda k: live[k].used)
+            for k in convs:
+                if not live[k].alive() or time.time() - live[k].used > LIVE_IDLE or len([c for c in convs if c in live]) > LIVE_MAX:
+                    live.pop(k).close()
+        spare_fill()
+        time.sleep(60)
+
+
+def live_take(conv, key, cmd):
+    """이 대화에 켜 둔 Claude 를 쓰고, 없으면 예비를 쓰고, 그것도 없으면 새로 띄운다"""
+    with live_lock:
+        lv = live.pop(conv["id"], None)
+        if lv and (lv.key != key or not lv.alive() or lv.session != conv["session"]):
+            lv.close()
+            lv = None
+        if lv is None and not conv["session"] and not conv.get("forkOf"):
+            spare = live.pop(("spare", key), None)
+            if spare and spare.alive():
+                lv = spare
+                threading.Thread(target=spare_fill, daemon=True).start()
+    return lv or Live(cmd, key)
+
+
 def run_claude(conv, prompt, run, lead="", quiet=False):
     turn = Turn()
     noise = []
@@ -2069,7 +2266,13 @@ def run_claude(conv, prompt, run, lead="", quiet=False):
         turn.text = lead
         if not quiet:  # quiet: 레나가 쓴 글이라 화면에 이미 있다
             run.push("delta", lead)
-    ultra = dash["settings"]["effort"] == "ultracode"
+    effort = dash["settings"]["effort"]
+    if effort == "auto":
+        job = (conv.get("active") or {}).get("job") or {}
+        effort = pick_effort(run.full or run.request or prompt, job.get("files") or ())
+        run.push("status", f"추론 강도 {EFFORTS[EFFORT_BUCKET[effort]]}(일에 맞춰 자동)")
+    ultra = effort == "ultracode"
+    effort = EFFORT_BUCKET[effort]  # 켜 둔 Claude 를 나눠 쓰도록 세 단계로 묶는다
     folder = conv.get("folder")
     if folder and os.path.isdir(folder):  # 작업 폴더: 세션 이어가기(--resume)가 시작 위치에 묶여 있어 cwd 는 그대로 두고 폴더만 열어 준다
         prompt = (f"(이 대화의 작업 폴더: {folder}\n파일을 찾고 읽고 만드는 일은 이 폴더를 기준으로 한다. 경로 없이 말한 파일은 이 폴더에서 찾는다. "
@@ -2082,32 +2285,33 @@ def run_claude(conv, prompt, run, lead="", quiet=False):
     if ultra:  # 이 키워드가 요청에 있어야 Claude Code 가 여러 에이전트 작업(Workflow)을 쓴다
         prompt = "ultracode\n\n" + prompt
     with conv_locks.setdefault(conv["id"], threading.Lock()):
-        cmd = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-               "--permission-mode", PERMISSION_MODE, "--permission-prompts", "none",
-               "--model", dash["settings"]["model"], "--effort", "max" if ultra else dash["settings"]["effort"],
-               "--add-dir", str(HERE), *[p for p in [*([folder] if folder else []), str(SHARED), *(f["path"] for f in DRIVE_FOLDERS)] if os.path.isdir(p)], "--append-system-prompt-file", str(GUIDE)]
+        cmd = claude_cmd(effort, folder, readonly)
         if conv["session"]:
             cmd += ["--resume", conv["session"]]
-        if readonly:
-            cmd += ["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
+        elif conv.get("forkOf"):  # 동시 진행용으로 떼어 낸 대화: 앞 대화를 복사해 새 세션으로 시작한다(앞 대화는 그대로 이어 간다)
+            cmd += ["--resume", conv["forkOf"], "--fork-session"]
+        key = live_key(effort, folder, readonly)
+        lv = None
         try:
-            # 프롬프트는 stdin 으로 넘긴다. claude.cmd 인자로 넘기면 cmd.exe 가 줄바꿈·특수문자를 망가뜨린다.
-            proc = subprocess.Popen(cmd, cwd=WORK_DIR, env={**os.environ, "TEDDY_WEB": "1"},  # 인계노트 훅은 이 표시가 있을 때만 돈다
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
-                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-            run.pid = proc.pid
+            lv = live_take(conv, key, cmd)
+            run.pid = lv.proc.pid
             if folder and os.path.isdir(folder) and run.before is None:  # 이어받기(lead)로 다시 돌 때는 처음 모습을 그대로 쓴다
                 run.before = folder_snapshot(folder)
-            conv.setdefault("active", {}).update(pid=proc.pid, at=time.time())  # 서버가 꺼져도 이 작업을 다시 찾을 수 있게 남긴다
+            conv.setdefault("active", {}).update(pid=lv.proc.pid, at=time.time())  # 서버가 꺼져도 이 작업을 다시 찾을 수 있게 남긴다
             save_store()
             if run.stopped:  # 앞 턴을 기다리는 사이에 중지를 눌렀다
                 stop_run(run)
             if SHARED != DRIVE_HOME:  # 지침의 G: 경로를 PC 사본으로 바꿔 읽게 한다
                 prompt = f"(구글 드라이브가 안 붙어 있다. 지침에 나오는 {DRIVE_HOME} 는 {SHARED} 로 바꿔 읽고 저장하라)\n\n{prompt}"
-            proc.stdin.write(prompt)
-            proc.stdin.close()
-            for line in proc.stdout:
+            try:
+                lv.send(prompt)
+            except OSError:  # 켜 둔 Claude 가 그사이 꺼졌다. 새로 띄워 한 번 더
+                lv.close()
+                lv = Live(cmd, key)
+                run.pid = lv.proc.pid
+                lv.send(prompt)
+            run.push("status", "생각하는 중")
+            for line in lv.read():
                 try:
                     event = json.loads(line)
                 except ValueError:
@@ -2121,19 +2325,28 @@ def run_claude(conv, prompt, run, lead="", quiet=False):
                     conv["session"] = turn.session  # 도중에 꺼져도 다음에 이어받을 수 있게 바로 저장
                     save_store()
                 if turn.finished:
-                    finish(conv, run, turn, noise)
-            proc.wait()
-            if run.stopped and not turn.finished:
+                    break
+            if turn.finished and not run.stopped and lv.alive():  # 다음 말을 바로 받도록 켜 둔다
+                lv.session = conv["session"]
+                with live_lock:
+                    live[conv["id"]] = lv
+                lv = None
+            if turn.finished:
+                finish(conv, run, turn, noise)
+            elif run.stopped:
                 turn.text = f"{turn.text}\n\n{run.stop_note}".strip()
                 run.push("delta", f"\n\n{run.stop_note}")
                 finish(conv, run, turn, noise)
-            elif not turn.finished:
+            else:
                 time.sleep(5)  # PC 종료 때는 claude 가 서버보다 먼저 죽을 수 있다. 서버도 곧 꺼지면 active 가 남아 다음에 이어진다
-                turn.error = "\n".join(noise[-5:]) or f"Claude Code 가 답 없이 끝났습니다 (종료 코드 {proc.returncode})"
+                turn.error = "\n".join(noise[-5:]) or f"Claude Code 가 답 없이 끝났습니다 (종료 코드 {lv.proc.poll()})"
                 finish(conv, run, turn, noise)
         except OSError as err:
             turn.error = f"Claude Code 실행 실패: {err}"
             finish(conv, run, turn, noise)
+        finally:
+            if lv is not None:
+                lv.close()
 
 
 def answer_at(messages):  # 답은 기다리는 질문 바로 위에 둔다. 없으면 맨 아래. 화면 follow 와 같은 자리다
@@ -2433,7 +2646,7 @@ def start_next(conv):
 
 def fork_job(conv, job):  # 진행 패널의 [동시에]: 새 대화로 떼어 바로 돌린다
     fork = {"id": uuid.uuid4().hex, "title": plain_links(job["text"] or job["files"][0]["name"]).strip()[:40], "updated": 0,
-            "session": None, "messages": [], "fork": True}
+            "session": None, "messages": [], "fork": True, "forkOf": conv.get("session")}
     if conv.get("folder"):
         fork["folder"] = conv["folder"]
     conversations[fork["id"]] = fork
@@ -2505,11 +2718,9 @@ def apply_triage(conv, job, run, others, merge, first):
         if first:
             to_front(waiting, target)
         return None, f"{said} {ask_label(target['parts'][0])} 작업과 합쳐 한 작업으로 처리합니다." + (" 순서도 앞당겼습니다." if first else "")
-    if first:
-        to_front(waiting, job)
-        return None, f"{said} 우선 요청으로 판단해 순서를 앞당겼습니다. 진행 중인 작업이 끝나면 바로 시작합니다."
-    order = sum(not j.get("merged") for j in waiting[:waiting.index(job) + 1])
-    return None, f"{said} 별개 작업으로 판단했습니다. 앞 작업이 끝나면 순서대로 진행합니다 (대기 {order}번째)."
+    waiting.remove(job)  # 별개 작업은 기다리지 않는다. 이 대화 내용을 이어받은 새 대화에서 바로 동시에 진행한다
+    fork_job(conv, job)
+    return None, f"{said} 별개 작업으로 판단해 새 대화로 떼어 지금 바로 동시에 진행합니다(이 대화 내용을 이어받습니다)."
 
 
 def triage(conv, job):
@@ -2626,6 +2837,9 @@ class Handler(BaseHTTPRequestHandler):
     def local(self):  # 이 컴퓨터에서 직접 연 것. Funnel 로 온 바깥 접속도 127.0.0.1 이라 Host 로 가른다
         return self.client_address[0] == "127.0.0.1" and not self.public()
 
+    def tailnet(self):  # 테일스케일 주소로 직접 들어온 내 기기. Funnel·웹 주소로 온 접속은 127.0.0.1 이라 빠진다
+        return not self.public() and ipaddress.ip_address(self.client_address[0]) in TAILNET
+
     def allowed(self):
         # 악성 웹페이지가 브라우저를 시켜 이 서버로 Claude 를 돌리는 것을 막는다 (DNS 리바인딩·CSRF)
         # 공유기 바깥 주소에서 온 접속도 막는다. 테일스케일로 묶인 내 기기와 Funnel(웹 비밀번호 필요)은 들어온다
@@ -2689,12 +2903,24 @@ class Handler(BaseHTTPRequestHandler):
             self.send_bytes(path.read_bytes(), "image/png", ("Cache-Control", "max-age=86400"))
         elif url.path == "/manifest.json":
             self.send_bytes(json.dumps(MANIFEST, ensure_ascii=False).encode("utf-8"), "application/manifest+json")
+        elif url.path == "/remote":
+            self.send_bytes((HERE / "remote.html").read_bytes(), "text/html; charset=utf-8", ("Cache-Control", "no-store"),
+                            ("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:"))
         elif url.path == "/api/auth":
             ok = self.authed()
             headers = [self.cookie()] if ok and not self.local() else []
             self.send_json({"ok": ok, "web": self.public(), "addr": f"http://{tailscale_ip() or lan_ip()}:{PORT}"}, 200, *headers)
         elif not self.authed():
             self.fail(401, "비밀번호가 필요합니다")
+        elif url.path.startswith("/api/remote") and not self.tailnet():
+            self.fail(403, "원격 입력은 테일스케일로 연결된 내 기기에서만 됩니다")
+        elif url.path == "/api/remote/sites":
+            self.send_json([s["name"] for s in REMOTE_SITES])
+        elif url.path == "/api/remote/screen":
+            try:
+                self.send_bytes(remote_screen(), "image/jpeg", ("Cache-Control", "no-store"))
+            except OSError as err:
+                self.fail(503, f"화면을 찍지 못했습니다(PC 가 잠겨 있으면 안 됩니다): {err}")
         elif url.path == "/api/conversations":
             items = sorted(conversations.values(), key=lambda c: -c["updated"])
             self.send_json([{"id": c["id"], "title": c["title"], "updated": c["updated"], "busy": self.busy(c["id"]), "fork": c.get("fork", False)}
@@ -2841,9 +3067,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve_drive(self, where):
         index, _, rel = where.partition("/")
+        path = Path(rel)
         try:
-            path = drive_path(index, rel)
-            kind, body = DRIVE_TYPES[path.suffix.lower()], path.read_bytes()
+            kind, body = DRIVE_TYPES[path.suffix.lower()], read_shared("drv" + index, rel)
         except (OSError, ValueError, IndexError, KeyError):
             return self.fail(404, "열 수 없는 파일입니다")
         if path.suffix.lower() in (".html", ".htm"):  # 읽기 창 안에서 바깥 링크를 누르면 새 탭으로 연다
@@ -2851,20 +3077,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_bytes(body, kind, *file_headers(path))
 
     def serve_output(self, rel, download):
-        path = (OUTPUTS / rel).resolve()
-        if not path.is_relative_to(OUTPUTS.resolve()):
+        try:
+            body = read_shared("out", rel)
+        except (OSError, ValueError):
             return self.fail(404, "열 수 없는 파일입니다")
-        self.serve_file(path, download)
+        self.serve_file(Path(rel), download, body)
 
-    def serve_file(self, path, download):
+    def serve_file(self, path, download, body=None):
         """산출물·첨부 파일. 볼 수 있는 형식만 화면에 열고(HTML 은 sandbox), SVG 등 나머지는 내려받기로만 준다."""
-        if not path.is_file():
+        if body is None and not path.is_file():
             return self.fail(404, "열 수 없는 파일입니다")
         kind = DRIVE_TYPES.get(path.suffix.lower())
         headers = file_headers(path)
         if download or not kind:
             headers.append(("Content-Disposition", f"attachment; filename*=UTF-8''{quote(path.name)}"))
-        self.send_bytes(path.read_bytes(), kind or "application/octet-stream", *headers)
+        self.send_bytes(path.read_bytes() if body is None else body, kind or "application/octet-stream", *headers)
 
     def read_body(self):
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -2885,6 +3112,14 @@ class Handler(BaseHTTPRequestHandler):
         elif not self.authed():
             self.close_connection = True  # 읽지 않은 본문이 남아 있을 수 있다
             self.fail(401, "비밀번호가 필요합니다")
+        elif url.path == "/api/remote" and not self.tailnet():
+            self.close_connection = True
+            self.fail(403, "원격 입력은 테일스케일로 연결된 내 기기에서만 됩니다")
+        elif url.path == "/api/remote":
+            try:
+                self.send_json(remote_act(json.loads(self.read_body())))
+            except (ValueError, KeyError, IndexError, TypeError) as err:
+                self.fail(400, str(err) if isinstance(err, ValueError) else "잘못된 요청입니다")
         elif url.path == "/api/folder":  # 대화의 작업 폴더 바꾸기·지우기. 지우거나 새 대화를 열기 전까지 계속 유지된다
             try:
                 body = json.loads(self.read_body())
@@ -3129,6 +3364,8 @@ def check():
             {"name": "backgroundx", "bytes": 1, "desc": "", "window": False}]
     assert [(a["label"], a["kill"]) for a in memory_group(rows)] == [("노션", True), ("Python", False), ("backgroundx", False)]
     assert known_host(f"100.100.100.100:{PORT}") and not known_host(f"8.8.8.8:{PORT}") and not known_host("evil.example:8765")
+    assert [pick_effort(t) for t in ("오늘 날씨", "내일 오전 일정이 어떻게 돼 있는지 알려 주고 겹치는 게 있는지 한번 봐줄래요", "메일 위젯 버튼 색 고쳐줘", "ultracode 로 전부 점검")] == ["low", "medium", "high", "ultracode"]
+    assert pick_effort("자료 정리해줘", [{"stored": "f"}]) == "xhigh"
     assert parse_triage('네 {"merge": 0, "first": false}') == (0, False) and parse_triage("모름") == (None, False)
     assert parse_triage('{"merge": null, "first": true}') == (None, True) and parse_triage('{"merge": true}') == (None, False)
     assert all(PC_FILES.search(t) for t in ("이메일 위젯 버튼을 고쳐줘", "다운로드에 있는 ppt 가져와", "진행 팝업을 간결하게", "첫번째 파일 입니다. 이 파일을 html의 모션 슬라이드로"))  # PC 일은 테디
@@ -3136,9 +3373,12 @@ def check():
     tr, a, b, c = Run(), {"id": "a", "text": "가", "files": []}, {"id": "b", "text": "나", "files": [{"stored": "f"}]}, {"id": "c", "text": "다", "files": []}
     tq = {"id": "t", "queue": [a, b, c]}
     runs["t"], tr.request = tr, "앞"
-    assert apply_triage(tq, c, tr, [a, b], None, True)[0] is None and tq["queue"] == [c, a, b]  # 우선 요청
-    assert apply_triage(tq, b, tr, [c, a], 2, False)[0] is None and tq["queue"] == [c, a] and a["text"] == "가\n\n(추가 요청) 나" and a["files"] == [{"stored": "f"}]  # 대기 작업과 합침
-    assert apply_triage(tq, a, tr, [c], 0, False)[0] is tr and tq["queue"] == [a, c] and a["merged"] == "앞"  # 진행 작업과 합침
+    forked, real_fork = [], fork_job
+    globals()["fork_job"] = lambda conv, job: forked.append(job)  # 점검 중에는 진짜 Claude 를 띄우지 않는다
+    assert apply_triage(tq, c, tr, [a, b], None, True)[0] is None and tq["queue"] == [a, b] and forked == [c]  # 별개 작업은 바로 동시 진행
+    assert apply_triage(tq, b, tr, [a], 1, False)[0] is None and tq["queue"] == [a] and a["text"] == "가\n\n(추가 요청) 나" and a["files"] == [{"stored": "f"}]  # 대기 작업과 합침
+    assert apply_triage(tq, a, tr, [], 0, False)[0] is tr and tq["queue"] == [a] and a["merged"] == "앞"  # 진행 작업과 합침
+    tq["queue"].append(c)
     assert tr.stop_note == MERGE_NOTE and "앞" in job_prompt(a) and "보완 요청" in job_prompt(a)
     tr.stopped = True
     assert apply_triage(tq, c, tr, [a], 0, False)[0] is None and tq["queue"] == [a] and a["text"].endswith("(추가 요청) 다")  # 멈추는 중 온 보완
@@ -3153,7 +3393,8 @@ def check():
     assert briefs.pop("가나") == "메일 요약 추가" and briefs.pop("다라") == "" and not brief_lock.locked()
     tn, nj = {"id": "t", "queue": [{"id": "x", "text": "기다림", "files": []}], "messages": []}, {"id": "n", "text": "딴일", "files": []}
     tn["queue"].append(nj)
-    assert "대기 2번째" in apply_triage(tn, nj, tr, tn["queue"][:1], None, False)[1]
+    assert "동시에" in apply_triage(tn, nj, tr, tn["queue"][:1], None, False)[1] and len(tn["queue"]) == 1 and forked[-1] is nj
+    globals()["fork_job"] = real_fork
     assert apply_triage(tn, {"text": "x", "files": []}, tr, [], None, False) == (None, "")  # 이미 시작됐으면 안내 없음
     del conversations["t"], runs["t"]
     box = seal("1234", "비밀 메모")
@@ -3381,9 +3622,206 @@ def check():
     print("자가 점검 통과")
 
 
+# ── 원격 입력: 테일스케일로 묶인 내 기기에서 PC 화면을 보며 누르고 친다(공인인증서 비밀번호 등). 인터넷(Funnel·웹 주소)으로는 열리지 않는다 ──
+# 누른 자리와 친 글자는 어디에도 적지 않는다
+REMOTE_SITES = [  # 위쪽 바로가기 탭. 이 목록의 주소만 PC 에서 연다
+    {"name": "4대보험 징수포털", "url": "https://si4n.nhis.or.kr/"},
+    {"name": "BNK캐피탈", "url": "https://www.bnkcapital.co.kr/"},
+    {"name": "전자신고(홈택스)", "url": "https://hometax.go.kr/"},
+]
+REMOTE_KEYS = {"enter": 0x0D, "back": 0x08, "tab": 0x09, "esc": 0x1B, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}
+
+
+def remote_screen():
+    """화면 전체(모니터 여럿이면 모두)를 줄인 JPEG 로"""
+    import io
+    from PIL import Image, ImageGrab
+    remote_dpi()
+    img = ImageGrab.grab(all_screens=True)
+    img.thumbnail((1920, 1920), Image.BILINEAR)
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=70)
+    return buf.getvalue()
+
+
+def remote_dpi():
+    import ctypes
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # 화면 배율과 상관없이 실제 픽셀로 맞춘다
+    except (AttributeError, OSError):
+        pass
+
+
+def remote_act(body):
+    import ctypes
+    user32 = ctypes.windll.user32
+    remote_dpi()
+    kind = body.get("kind")
+
+    def key(vk, up=False):
+        ext = 1 if 0x21 <= vk <= 0x2E else 0  # 화살표 등은 확장 키
+        user32.keybd_event(vk, user32.MapVirtualKeyW(vk, 0), ext | (2 if up else 0), 0)
+
+    if kind == "click":
+        x, y = float(body["x"]), float(body["y"])
+        if not (0 <= x <= 1 and 0 <= y <= 1):
+            raise ValueError("화면 밖입니다")
+        left, top, width, height = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))  # 가상 화면(모든 모니터)
+        user32.SetCursorPos(int(left + x * (width - 1)), int(top + y * (height - 1)))
+        time.sleep(0.03)
+        user32.mouse_event(2, 0, 0, 0, 0)
+        user32.mouse_event(4, 0, 0, 0, 0)
+    elif kind == "key":
+        vk = REMOTE_KEYS[body["key"]]
+        key(vk)
+        key(vk, True)
+    elif kind == "text":
+        text = str(body["text"])
+        if not text or len(text) > 200 or not all(" " <= c <= "~" for c in text):
+            raise ValueError("영문·숫자·기호만 보낼 수 있습니다")
+        for c in text:
+            code = user32.VkKeyScanW(ord(c))
+            vk, shift = code & 0xFF, code & 0x100
+            if shift:
+                key(0x10)
+            key(vk)
+            key(vk, True)
+            if shift:
+                key(0x10, True)
+            time.sleep(0.02)
+    elif kind == "open":
+        os.startfile(REMOTE_SITES[int(body["site"])]["url"])
+    else:
+        raise ValueError("모르는 동작입니다")
+    return {"ok": True}
+
+
+# ── 슬라이드 스튜디오(강의지원팀 일을 넘기는 별도 앱, 이 PC 의 127.0.0.1:3777) ──
+# 테디(Claude)가 python server.py --studio … 로 부른다. 기본은 프로젝트만 만들어 넘기고, 변환을 지시하면 기본값으로 바로 실행한다
+STUDIO = "http://127.0.0.1:3777"
+STUDIO_DIR = Path(r"C:\00 App Project\slide_studio")
+
+
+def studio_call(method, path, body=None, form=None):
+    headers, data = {}, None
+    if form is not None:  # 파일 올리기(multipart). form = ({이름: 값}, [파일 경로])
+        fields, files = form
+        mark = "teddy" + secrets.token_hex(8)
+        parts = [f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
+        for f in files:
+            name = f.name.replace('"', "")
+            parts.append(f'--{mark}\r\nContent-Disposition: form-data; name="files"; filename="{name}"\r\n'
+                         f'Content-Type: application/octet-stream\r\n\r\n'.encode() + f.read_bytes() + b"\r\n")
+        data, headers = b"".join(parts) + f"--{mark}--\r\n".encode(), {"Content-Type": f"multipart/form-data; boundary={mark}"}
+    elif body is not None:
+        data, headers = json.dumps(body, ensure_ascii=False).encode(), {"Content-Type": "application/json"}
+    request = urllib.request.Request(STUDIO + path, data, headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=300) as res:
+            return json.loads(res.read() or b"null")
+    except urllib.error.HTTPError as err:
+        raise ValueError(json.loads(err.read() or b"{}").get("error") or f"스튜디오 오류 {err.code}") from err
+
+
+def studio_up():
+    """꺼져 있으면 스튜디오 런처를 최소화 창으로 켜고 뜰 때까지 기다린다(처음이면 빌드로 1~2분)"""
+    def alive():
+        with socket.socket() as probe:
+            return probe.connect_ex(("127.0.0.1", 3777)) == 0
+    if alive():
+        return
+    subprocess.Popen(["cmd", "/c", "start", "슬라이드 스튜디오", "/min", str(STUDIO_DIR / "launcher" / "run-slide-studio.bat")], cwd=STUDIO_DIR)
+    for _ in range(90):
+        time.sleep(2)
+        if alive():
+            return
+    raise OSError("슬라이드 스튜디오가 3분 안에 켜지지 않았습니다")
+
+
+def studio_model(task):
+    """스튜디오 화면과 같은 기본 모델: 추천 모델이되 Opus 이상은 기본 모델(Sonnet)로 낮춘다"""
+    policy = json.loads((STUDIO_DIR / "config" / "model-policy.json").read_text(encoding="utf-8"))
+    rec = policy["tasks"].get(task, {}).get("recommended", policy["default"])
+    return policy["models"][policy["usageGuard"]["defaultModel"] if rec in policy["usageGuard"]["explicitOnly"] else rec]["id"]
+
+
+def studio(args, memo):
+    """new 이름 목적 [파일…] : 프로젝트를 만들고 자료를 넣는다 / convert 파일 [이름] : PPT·PDF 를 기본값으로 HTML 슬라이드로 바꾼다"""
+    kind = args[0] if args else ""
+    if kind not in ("new", "convert") or len(args) < 2:
+        raise ValueError("쓰는 법: --studio new 이름 목적(lecture|product-analysis|report|general) [파일…]  /  --studio convert 파일 [이름]  (요청 글은 표준 입력)")
+    files = [Path(p) for p in (args[3:] if kind == "new" else args[1:2])]
+    for f in files:
+        if not f.is_file():
+            raise ValueError(f"파일이 없습니다: {f}")
+    if kind == "convert" and files[0].suffix.lower() not in (".pptx", ".pdf"):
+        raise ValueError("바로 변환은 .pptx 나 .pdf 만 됩니다")
+    studio_up()
+    name = args[1] if kind == "new" else (args[2] if len(args) > 2 else files[0].stem)
+    purpose = args[2] if kind == "new" else "lecture"
+    project = studio_call("POST", "/api/projects", {"name": name, "purpose": purpose, "memo": memo})
+    api = "/api/projects/" + quote(project["id"], safe="")
+    link = STUDIO + "/projects/" + quote(project["id"], safe="")
+    if kind == "new":
+        if files:
+            studio_call("POST", api + "/upload", form=({"target": "raw", "tag": "공통"}, files))
+        return f"스튜디오 프로젝트를 만들었습니다: {link}\n자료 {len(files)}개를 원본으로 넣었습니다. 목적·템플릿을 골라 실행하세요."
+    doc, title = files[0], files[0].stem
+    values = {"deckType": "general", "style": "tkleen", "enrichLevel": "basic", "motion": "basic", "accent": "", "extra": memo,
+              "enrichSources": "yes", "enrichWeb": "yes"}
+    if doc.suffix.lower() == ".pptx":  # 판으로 올려 최종 확정한 뒤 경로 5(PPT + 원본 결합 변환)
+        saved = studio_call("POST", api + "/upload", form=({"target": "draft"}, [doc]))["saved"][0]
+        studio_call("PATCH", api + "/drafts", {"file": saved, "title": title})
+        studio_call("POST", api + "/finalize", {"draft": saved})
+        values.update(route="5-combined", selectedSources="")
+    else:  # PDF 는 원본으로 올려 쪽 그대로 옮긴다
+        saved = studio_call("POST", api + "/upload", form=({"target": "raw", "tag": "공통"}, [doc]))["saved"][0]
+        values.update(route="1-convert", selectedSources=saved, directDoc=saved, title=title)
+    studio_call("POST", api + "/jobs", {"kind": "s4-deck", "values": values, "model": studio_model("s4-deck")})
+    return f"스튜디오에서 HTML 슬라이드 변환을 시작했습니다(tkLeen 디자인, 기본 모션): {link}\n진행 상황과 결과는 그 화면에서 봅니다."
+
+
+# ── 정식 카드뉴스(tkleen-cardnews 스킬) 결과에 브랜드를 붙인다. 엔진은 고치지 않고 CSS 만 덧붙인다 ──
+BRAND_CSS = {  # 카드뉴스 = 카드마다 오른쪽 아래 테드 얼굴, 모션 슬라이드 = 꼬리말 오른쪽의 tkLeen 글자 대신 TK 마크
+    "cards": (HERE / "icons" / "ted-face.png", "image/png",
+              ".slide{position:relative}.slide::after{content:'';position:absolute;right:10px;bottom:10px;width:34px;height:34px;"
+              "background:url({img}) center/contain no-repeat;pointer-events:none;z-index:4}"),
+    "deck": (HERE / "icons" / "tk-mark.svg", "image/svg+xml",
+             ".wm{display:inline-block!important;width:26px;height:26px;font-size:0!important;vertical-align:middle;"
+             "background:url({img}) center/contain no-repeat;visibility:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}"
+             ".cft .wm{order:9}"),  # 표지는 마크가 왼쪽 첫 칸이라 오른쪽 끝으로 옮긴다
+}
+
+
+def brand(kind, path):
+    img, mime, css = BRAND_CSS[kind]
+    page = Path(path).read_text(encoding="utf-8")
+    page = re.sub(r'<style id="teddy-brand">.*?</style>', "", page, flags=re.S)  # 다시 빌드해 다시 붙여도 하나만
+    url = f"data:{mime};base64," + base64.b64encode(img.read_bytes()).decode()
+    tag = f'<style id="teddy-brand">{css.replace("{img}", url)}</style>'
+    if "</head>" not in page:
+        raise ValueError("HTML 에 </head> 가 없습니다")
+    Path(path).write_text(page.replace("</head>", tag + "</head>", 1), encoding="utf-8")
+    return f"{kind} 브랜드를 넣었습니다: {path}"
+
+
 def main():
     if "--check" in sys.argv:
         return check()
+    if "--studio" in sys.argv or "--brand" in sys.argv:  # 테디가 강의 일을 슬라이드 스튜디오로 넘기거나, 정식 카드뉴스에 브랜드를 붙이는 문
+        sys.stdin.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        rest = sys.argv[sys.argv.index("--studio" if "--studio" in sys.argv else "--brand") + 1:]
+        try:
+            if "--studio" in sys.argv:
+                print(studio(rest, "" if sys.stdin.isatty() else sys.stdin.read().strip()))
+            elif len(rest) == 2 and rest[0] in BRAND_CSS:
+                print(brand(*rest))
+            else:
+                sys.exit("쓰는 법: --brand cards|deck 파일.html")
+        except (OSError, ValueError, KeyError) as err:
+            sys.exit(f"실패: {err}")
+        return
     if "--lena" in sys.argv:  # 테디가 레나에게 일을 맡기는 문. 메일을 넘길 때는 --no-web 으로 웹 도구를 뺀다
         load_store()
         read_budget()  # 이 문은 서버와 다른 프로세스라 사용량을 따로 읽는다
@@ -3417,6 +3855,7 @@ def main():
     threading.Thread(target=web_loop, daemon=True).start()
     threading.Thread(target=lena_budget_loop, daemon=True).start()
     threading.Thread(target=code_watch_loop, daemon=True).start()
+    threading.Thread(target=live_loop, daemon=True).start()
     for conv in list(conversations.values()):  # 끄기 전에 하던 작업을 찾아 잇고, 기다리던 요청도 잇는다
         recover(conv) if conv.get("active") else start_next(conv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -1,17 +1,17 @@
 {
   "functions": {
     "api/w.py": {
-      "maxDuration": 30,
+      "maxDuration": 60,
       "includeFiles": "{server.py,index.html,widgets.js,map.html,teddy-icon.png,icons/**,outfit/**}"
     }
   },
   "rewrites": [
-    { "source": "/w/:path*", "destination": "/api/w?p=/w/:path*" },
+    { "source": "/w/:wp*", "destination": "/api/w?p=/w/:wp*" },
     { "source": "/icon.png", "destination": "/api/w?p=/icon.png" },
     { "source": "/manifest.json", "destination": "/api/w?p=/manifest.json" },
     { "source": "/map", "destination": "/api/w?p=/map" },
-    { "source": "/img/:path*", "destination": "/api/w?p=/img/:path*" },
-    { "source": "/:path(api|uploads|drive|output)/:rest*", "destination": "https://tkleen.tail87038f.ts.net/:path/:rest*" }
+    { "source": "/img/:wp*", "destination": "/api/w?p=/img/:wp*" },
+    { "source": "/:top(api|uploads|drive|output)/:rest*", "destination": "https://tkleen.tail87038f.ts.net/:top/:rest*" }
   ],
   "headers": [
     { "source": "/", "headers": [

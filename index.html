@@ -83,6 +83,7 @@ button { cursor: pointer; border: 0; background: none; }
 .btab:only-of-type .tx { display: none; }
 .btab input { width: 90px; height: 20px; padding: 0 6px; border: 0; border-radius: 6px; color: var(--text); background: var(--card); }
 #tabPlus { flex: none; }
+#top #pcBtn { color: #fca5a5; font-size: calc(12px * var(--fs)); white-space: nowrap; }
 #top .right { margin-left: auto; color: #8fa8a0; font-size: calc(12px * var(--fs)); }
 #cols { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--cols, repeat(3, minmax(0, 1fr))); gap: 5px; padding: 0 10px; }
 .col { display: flex; flex-direction: column; gap: 5px; min-height: 0; min-width: 0; padding: 10px 0; }
@@ -286,6 +287,12 @@ a.line:hover .t, .mail:hover .t { color: var(--green); }
 #cardBar label, .cardTick { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: calc(11px * var(--fs)); color: var(--muted); }
 #cardBar input, .cardTick input { width: 12px; height: 12px; margin: 0; }
 .cardTick { display: inline-flex; width: fit-content; }
+.fullCard { border: 0; background: none; padding: 0 0 0 10px; cursor: pointer; font: inherit; font-size: calc(11px * var(--fs)); color: var(--muted); }
+.fullCard:hover { color: var(--text); }
+#fullPop { width: min(320px, 92vw); }
+#fullPop form { position: static; display: flex; flex-direction: column; gap: 2px; }
+#fullPop button[type=submit] { margin-top: 8px; }
+#fullPop label { display: flex; align-items: center; gap: 6px; margin: 6px 0; cursor: pointer; }
 .ansFoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; font-size: calc(11px * var(--fs)); color: var(--muted); }
 .ansBtn { border: 0; background: none; padding: 0; color: var(--green-deep); font: inherit; font-weight: 700; cursor: pointer; }
 .ansTeam { margin-left: auto; }
@@ -680,7 +687,7 @@ body:not(.locked) .sizer {
 </svg>
 
 <div id="board">
-  <div id="top"><img src="/icon.png" alt="" style="width:26px;height:26px;object-fit:contain;flex:none"><span id="clock"></span><button class="icon" id="fontDown" type="button" title="전체 글자 줄이기" aria-label="전체 글자 줄이기">가−</button><span id="fontNow" class="small" aria-live="polite"></span><button class="icon" id="fontUp" type="button" title="전체 글자 키우기" aria-label="전체 글자 키우기">가＋</button><button class="icon" id="boardReset" type="button" title="글자·배치를 처음 상태로" aria-label="글자와 배치 초기화">↺</button><button class="icon" id="widgetAdd" type="button" style="color:#fff" title="위젯 추가·빼기" aria-label="위젯 추가와 빼기">＋ 위젯</button><button class="icon" id="boardLock" type="button" style="color:#fff"></button><div id="tabs" role="tablist" aria-label="위젯 탭"></div><button class="icon" id="tabPlus" type="button" title="탭 추가" aria-label="탭 추가">＋</button><button class="icon phone" id="toChat" type="button" style="margin-left:auto;color:#fff" title="대화로" aria-label="대화로 돌아가기">💬</button><span class="right" id="topInfo"></span><span class="addr" title="휴대폰에서 칠 주소"></span></div>
+  <div id="top"><img src="/icon.png" alt="" style="width:26px;height:26px;object-fit:contain;flex:none"><span id="clock"></span><button class="icon" id="fontDown" type="button" title="전체 글자 줄이기" aria-label="전체 글자 줄이기">가−</button><span id="fontNow" class="small" aria-live="polite"></span><button class="icon" id="fontUp" type="button" title="전체 글자 키우기" aria-label="전체 글자 키우기">가＋</button><button class="icon" id="boardReset" type="button" title="글자·배치를 처음 상태로" aria-label="글자와 배치 초기화">↺</button><button class="icon" id="widgetAdd" type="button" style="color:#fff" title="위젯 추가·빼기" aria-label="위젯 추가와 빼기">＋ 위젯</button><button class="icon" id="boardLock" type="button" style="color:#fff"></button><div id="tabs" role="tablist" aria-label="위젯 탭"></div><button class="icon" id="tabPlus" type="button" title="탭 추가" aria-label="탭 추가">＋</button><button class="icon phone" id="toChat" type="button" style="margin-left:auto;color:#fff" title="대화로" aria-label="대화로 돌아가기">💬</button><button class="icon" id="pcBtn" type="button" hidden title="PC 가 꺼져 있어 일정·메일·메모만 됩니다. 눌러서 다시 연결" aria-label="PC 다시 연결">● PC 꺼짐 ↻</button><a class="icon" id="remoteBtn" href="/remote" hidden style="color:#fff;text-decoration:none" title="PC 화면을 보며 누르고 입력(공인인증서 비밀번호 등)">🔑 원격 입력</a><span class="right" id="topInfo"></span><span class="addr" title="휴대폰에서 칠 주소"></span></div>
   <div id="stash" hidden></div>
   <div id="cols">
 
@@ -835,6 +842,15 @@ body:not(.locked) .sizer {
   <div id="cardBar"><label title="체크하면 산출물의 카드뉴스 폴더에 저장하고, 해제하면 지웁니다"><input id="cardKeep" type="checkbox">결과물에 포함</label><button class="icon" id="cardClose" type="button" aria-label="닫기">×</button></div>
   <iframe id="cardFrame" title="카드뉴스" sandbox="allow-scripts"></iframe>
 </dialog>
+<dialog class="pop" id="fullPop" aria-label="정식 카드뉴스">
+  <form method="dialog">
+    <div class="head" style="margin:0"><h2>📘 정식 카드뉴스</h2><div class="tools"><button class="icon" type="button" data-shut aria-label="닫기">×</button></div></div>
+    <label><input type="radio" name="fullKind" value="카드뉴스" checked>카드뉴스</label>
+    <label><input type="radio" name="fullKind" value="카드뉴스와 모션 슬라이드">카드뉴스 + 모션 슬라이드</label>
+    <label><input type="radio" name="fullKind" value="모션 슬라이드만">모션 슬라이드만</label>
+    <button type="submit" value="ok">만들기</button>
+  </form>
+</dialog>
 <dialog class="pop" id="reader" aria-label="파일 보기">
   <div class="head" style="margin:0"><h2 id="readerTitle" style="overflow:hidden;text-overflow:ellipsis"></h2><div class="tools"><button class="pill ghost" type="button" id="readerFiles">폴더 파일 보기</button><a class="icon" id="readerDown" download title="내려받기" aria-label="내려받기">↓</a><button class="icon" type="button" id="readerFull" title="크게 보기" aria-label="크게 보기">⤢</button><a class="icon" id="readerNew" target="_blank" rel="noopener" title="새 탭에서 열기" aria-label="새 탭에서 열기">↗</a><button class="icon" type="button" data-shut aria-label="닫기">×</button></div></div>
   <iframe id="readerFrame" title="파일 보기" sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>
@@ -899,15 +915,19 @@ body:not(.locked) .sizer {
 <script>
 const $ = id => document.getElementById(id);
 // ── 웹 주소(Vercel): PC 가 꺼져 있으면 /api/ 를 PC 대신 웹 함수(/w/)로 부른다. PC 가 다시 켜지면 새로고침한다 ──
-let offline = false;
+let offline = false, checkPC = async () => false;
 if (location.hostname.endsWith('.vercel.app')) {
   const real = window.fetch.bind(window);
   const pcUp = res => res.status < 500 || (res.headers.get('Content-Type') || '').includes('json');  // PC 는 오류도 JSON 으로 답한다
+  // PC 가 켜졌으면 새로고침해 PC 로 붙는다. 꺼져 있으면 false
+  checkPC = async () => { try { if (pcUp(await real('/api/auth', {cache: 'no-store'}))) { location.reload(); return true; } } catch {} return false; };
   const goOffline = () => {
     if (offline) return;
     offline = true;
-    netNote('PC 가 꺼져 있습니다. 일정·메일·메모는 되고, 채팅은 맡겨 두면 PC 가 켜질 때 처리합니다', true);
-    setInterval(async () => { try { if (pcUp(await real('/api/auth'))) location.reload(); } catch {} }, 60000);
+    $('pcBtn').hidden = false;  // 큰 안내 대신 위 막대에 작게 표시한다
+    document.querySelectorAll('.addr').forEach(a => { a.hidden = true; });  // 웹 함수의 주소는 PC 주소가 아니다
+    setInterval(checkPC, 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPC(); });  // 앱으로 돌아오면 바로 확인
   };
   // ponytail: 게이트웨이 시간 초과(504)도 꺼짐으로 보고 웹 함수로 다시 보낸다. PC 가 이미 받은 보내기라면 두 번 맡겨질 수 있다
   window.fetch = async (url, opt) => {
@@ -1125,6 +1145,7 @@ $('news').addEventListener('click', e => {
   b.textContent = on ? '♥' : '♡';
 });
 async function loadNews() {
+  if (!state) return;
   $('newsTabs').innerHTML = state.topics.map(t => `<span class="tabs" style="margin:0"><button type="button" data-topic="${esc(t)}" aria-pressed="${t === topic}">${esc(t)}</button></span>`).join('');
   try {
     newsItems = await api('/api/news?topic=' + encodeURIComponent(topic));
@@ -1526,7 +1547,7 @@ addEventListener('resize', () => setFont(boardFont));
 // ── 드라이브 폴더 ──
 let driveRoots = [], driveRoot = 0, drivePath = '', driveItems = [];
 const driveParts = name => [...drivePath.split('/').filter(Boolean), ...(name ? [name] : [])];
-const driveHref = (...names) => `/drive/${driveRoot}/` + [...driveParts(), ...names].map(encodeURIComponent).join('/');
+const driveHref = (...names) => `${offline ? '/w' : ''}/drive/${driveRoot}/` + [...driveParts(), ...names].map(encodeURIComponent).join('/');
 const driveView = name => /\.(html?|png|jpe?g|gif|webp|pdf|txt|md)$/i.test(name);
 const driveMark = item => item.dir ? '📁' : isImage(item.name) ? '🖼' : '📄';
 const driveDate = when => new Date(when * 1000).toLocaleDateString('ko-KR');
@@ -1565,7 +1586,8 @@ function openReader(title, url, folder) {
 const openCard = name => openReader(name, driveHref(name, 'card_news.html'), name);
 // ── 결과물: 산출물 폴더를 그대로 보여 준다 ──
 let outputItems = [];
-const outputUrl = path => '/output/' + path.split('/').map(encodeURIComponent).join('/');
+const outputUrl = path => (offline ? '/w' : '') + '/output/' +  // PC 가 꺼지면 웹 사본
+  path.split('/').map(encodeURIComponent).join('/');
 const fileSize = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
 const outputTime = when => new Date(when * 1000).toLocaleString('ko-KR', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false});
 const outputExt = name => (name.match(/\.(\w+)$/)?.[1] || '파일').toUpperCase();
@@ -1704,7 +1726,7 @@ function drawKind(kind) {
     $('sheetList').innerHTML = list.map(kind === 'todo' ? todoRow : memoBig).join('') || `<div class="none">${KIND_NAME[kind]}이 없습니다</div>`;
   }
 }
-const saveKind = kind => { drawKind(kind); api('/api/dash', kind === 'todo' ? {todos} : {memos}); };
+const saveKind = kind => { drawKind(kind); if (!state) return netNote('아직 할 일·메모를 불러오지 못해 저장하지 않았습니다', true, 5000); api('/api/dash', kind === 'todo' ? {todos} : {memos}); };
 function commitEdit() {
   clearTimeout(editTimer);
   if (!editing) return;
@@ -1956,7 +1978,24 @@ function cardTick(b, id, at, m) {
     }
     tick.disabled = false;
   };
-  b.append(box);
+  const full = document.createElement('button');  // 정식 카드뉴스는 테디가 tkleen-cardnews 스킬로 만든다
+  full.type = 'button';
+  full.className = 'fullCard';
+  full.textContent = '📘 정식 카드뉴스';
+  full.onclick = () => {
+    const pop = $('fullPop');
+    pop.querySelector('[value="카드뉴스"]').checked = true;
+    pop.onclose = () => {
+      if (pop.returnValue !== 'ok') return;
+      const kind = pop.querySelector('[name=fullKind]:checked').value;
+      const head = m.text.replace(/[#*>`|\s]+/g, ' ').trim().slice(0, 30);
+      input.value = `정식 카드뉴스: 위 답변(「${head}…」)과 이 대화의 자료로 tkleen-cardnews 스킬을 써서 ${kind}${kind === '모션 슬라이드만' ? '' : '를'} 만들어 주세요`;
+      send();
+    };
+    pop.returnValue = '';
+    pop.showModal();
+  };
+  b.append(box, full);
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); }
@@ -2402,7 +2441,13 @@ $('chat').addEventListener('paste', e => {
   // 화면 캡처는 이름이 image.png 라 시각을 붙인다. 이름이 있는 파일은 그대로 둔다
   addFiles(all.map((f, i) => /^image\.\w+$/i.test(f.name) || !f.name ? new File([f], `붙여넣은그림_${at}${all.length > 1 ? '_' + (i + 1) : ''}.${f.type.split('/')[1] || 'png'}`, {type: f.type}) : f));
 });
+$('pcBtn').onclick = async () => {
+  const b = $('pcBtn');
+  b.textContent = '● 연결 중…';
+  if (!(await checkPC())) { b.textContent = '● 아직 꺼져 있음'; setTimeout(() => { b.textContent = '● PC 꺼짐 ↻'; }, 3000); }
+};
 document.querySelectorAll('.refresh').forEach(b => b.onclick = async () => {
+  if (offline && await checkPC()) return;  // PC 가 켜졌으면 PC 로 다시 붙는다
   await api('/api/refresh', {});
   setTimeout(loadDash, 400);
   const wait = setInterval(async () => { if (!(await loadDash()).feedRunning) clearInterval(wait); }, 4000);
@@ -2659,14 +2704,17 @@ const bootTime = Date.now() / 1000;
   setInterval(tick, 30000);
   const who = await (await fetch('/api/auth')).json();
   document.querySelectorAll('.addr').forEach(a => { a.textContent = '📱 ' + who.addr.replace('http://', ''); });
+  $('remoteBtn').hidden = !/^100\./.test(location.hostname);  // 테일스케일 주소로 들어왔을 때만 된다
   if (!who.ok) await showLock();
   ready = true;
-  await loadDash();
-  todos = state.todos; memos = state.memos; cats = state.cats;
-  drawKind('todo'); drawKind('memo');
-  loadNews();
-  loadDrive();
+  loadDrive();  // 대시(일정·메일)가 늦거나 실패해도 다른 위젯은 따로 뜬다
   loadOutputs();
+  try {
+    await loadDash();
+    todos = state.todos; memos = state.memos; cats = state.cats;
+    drawKind('todo'); drawKind('memo');
+    loadNews();  // 뉴스 주제가 대시에 들어 있다
+  } catch (err) { netNote('일정·메일을 불러오지 못했습니다. 1분 뒤 다시 시도합니다', false, 6000); }
   await loadQuotes();
   loadMarket();
   const items = await drawList();
