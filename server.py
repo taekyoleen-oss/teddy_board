@@ -1713,6 +1713,9 @@ def sb(method, path, body=None, prefer=""):
     if not url or not key:
         raise OSError("공용 저장소 설정(TEDDY_SUPABASE_URL·KEY)이 없습니다")
     headers = {"apikey": key, "Authorization": "Bearer " + key, "Content-Type": "application/json", **({"Prefer": prefer} if prefer else {})}
+    schema = env_value("TEDDY_SUPABASE_SCHEMA")  # 표가 전용 스키마(teddy)에 있으면 그 이름. 비우면 public
+    if schema:
+        headers.update({"Accept-Profile": schema, "Content-Profile": schema})
     request = urllib.request.Request(f"{url}/rest/v1/{path}", None if body is None else json.dumps(body, ensure_ascii=False).encode(), headers, method=method)
     with urllib.request.urlopen(request, timeout=15) as res:
         data = res.read()
